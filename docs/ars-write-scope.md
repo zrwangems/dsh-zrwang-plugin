@@ -26,7 +26,7 @@ Claude Code 的 subagent 有 `agent_type` 字段，DSH 没有。护栏按下面�
 
 ## 清单
 
-每个技能的 `scripts/ars_phase_scope_manifest.json` 都是上游 `scripts/ars_phase_scope_manifest.json` 的原样副本（23 个 Bucket A 角色及其 `allowed_write_globs`）。同步时由 `vendor/upstreams.json` 的 `sharedFiles` 规则写入；`npm run verify:ars -- --upstream=<ARS 检出> --strict` 会核对内容与上游一致。
+每个技能的 `scripts/ars_phase_scope_manifest.json` 都是上游 `scripts/ars_phase_scope_manifest.json` 的原样副本（23 个 Bucket A 角色及其 `allowed_write_globs`）。同步时整目录复制，五份必须逐字节一致；`npm run verify:ars -- --upstream=<ARS 检出> --strict` 会核对内容与上游一致。
 
 ## 和上游的差异
 
@@ -39,7 +39,7 @@ Claude Code 的 subagent 有 `agent_type` 字段，DSH 没有。护栏按下面�
 | 单文件写入 | `apply_patch` 多文件补丁逐个检查，任一越界整单拒绝 |
 | workspace 根 = `CLAUDE_PROJECT_DIR` | 会话自己的 `cwd`（`session.header.cwd`） |
 
-插件里的 `skill-guard` 仍然独立生效，负责禁止改插件内的 `skills/` 与 `ars/`；现在它也覆盖 `apply_patch` 和 `str_replace_editor`，不再只拦 `write` / `edit`。
+插件里的 `skill-guard` 仍然独立生效，负责禁止改插件内的 `ars/`；它也覆盖 `apply_patch` 和 `str_replace_editor`，不再只拦 `write` / `edit`。
 
 ## 自检
 

@@ -1,27 +1,22 @@
 {
   "name": "dsh-zrwang-plugin",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "type": "module",
-  "description": "王湛然的个人 DSH 插件：右侧栏选择本会话要用的技能，并启用 ARS 等功能区块。",
+  "description": "王湛然的个人 DSH 插件：按会话开关 ARS 学术研究组件、MATLAB MCP 与 Windows MCP 两个服务。",
   "main": "./host/index.mjs",
   "exports": {
     ".": "./host/index.mjs",
     "./client": "./lib/client.js",
     "./package.json": "./package.json",
-    "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
     "host",
     "client",
     "lib",
-    "catalog",
-    "skills",
     "ars",
-    "mathworks",
-    "vendor/licenses",
+    "catalog",
     "scripts",
-    "locale",
     "docs",
     "cordis.patch.yml",
     "icon.svg",
@@ -29,8 +24,6 @@
     "SKILL-ADAPTATIONS.md"
   ],
   "scripts": {
-    "vendor": "node scripts/vendor-skills.mjs && node scripts/gen-ars-notes.mjs",
-    "catalog": "node scripts/gen-catalog.mjs",
     "notes": "node scripts/gen-ars-notes.mjs",
     "build": "node scripts/gen-ars-notes.mjs && node scripts/build-client.mjs",
     "verify": "node scripts/verify.mjs",
@@ -42,8 +35,9 @@
     "dsh",
     "deepseek-harness",
     "bundle",
-    "skills",
-    "better-sidebar"
+    "better-sidebar",
+    "ars",
+    "mcp"
   ],
   "license": "MIT",
   "icon": "./icon.svg",
@@ -73,7 +67,7 @@
     "url": "https://github.com/zrwangems/dsh-zrwang-plugin/issues"
   },
   "dependencies": {
-    "dsh-better-sidebar": "^0.30.1"
+    "dsh-better-sidebar": "^0.33.0"
   },
   "publishConfig": {
     "access": "public"

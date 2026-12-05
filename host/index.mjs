@@ -1,21 +1,19 @@
 /**
  * dsh-zrwang-plugin 宿主半侧。
  *
- * 职责：
- *   1. 装配运行期参数（profile 补丁 config + DSH 凭据库），注入技能环境；
- *   2. 在 Web/Desktop 里注册 `/dsh-zrwang-plugin/*` 接口，供侧栏与设置页读写；
- *   3. MCP 组件、技能文件护栏、ARS 写作用域护栏与命令；
- *   4. 卸载时恢复进程环境、注销 MCP 与命令。
+ * 只装配三块：
+ *   1. ARS 组件：5 个技能按会话注入 + 16 个 /ars-* 命令 + 写作用域护栏；
+ *   2. MATLAB MCP 服务；
+ *   3. Windows MCP 服务。
  *
- * 技能只在侧栏勾选后，才由 DSH 官方的 ctx.skills 提供方按会话列出；
- * 运行期文件全部在 `$DSH_HOME/storages/dsh-zrwang-plugin/`，插件包内不产生 cache/。
+ * 两个 MCP 服务器的落点写死在 host/mcp-targets.mjs，插件不再接受任何配置参数
+ * （profile 补丁里若还留着 `config:` 只会记一条事件后被忽略）。
+ * 运行期文件全部在 `$DSH_HOME/storages/zrwang-plugin-state/`，插件包内不产生 cache/。
  */
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
-import { SKILLS_DIR, VERSION } from './config.mjs'
+import { MATLAB_EXE, WINDOWS_EXE } from './mcp-targets.mjs'
+import { VERSION } from './config.mjs'
 import { storageRoot } from './paths.mjs'
-import { shellEnvValues, shellEnvVariables } from './env.mjs'
-import { createRuntime } from './runtime.mjs'
+import { applyShims, restoreShims } from './env.mjs'
 import { registerRoutes } from './routes.mjs'
 import { appendEvent, ensureStateDirSync } from './state.mjs'
 import { attachArsCommands, detachArsCommands, syncArsCommands } from './ars-commands.mjs'
@@ -24,11 +22,10 @@ import { installArsWriteScopeGuard } from './ars-write-scope.mjs'
 import { registerSkillProvider } from './skill-provider.mjs'
 import { componentWant, installComponentGuard } from './session-components.mjs'
 import { createToolRestrictions } from './tool-restrictions.mjs'
-import { ensureSessionSelection, listSessionSelections, pruneSessionSelections } from './session-selection.mjs'
-import { loadCatalog } from './catalog.mjs'
-import { loadSelection } from './selection.mjs'
-import { loadGates } from './gates.mjs'
-import { createMcpController } from './mcp.mjs'
+import { ensureSessionSelection, listSessionSelections, pruneSessionSelections, sessionGatesOf } from './session-selection.mjs'
+import { createMcpController, wantOf } from './mcp.mjs'
+import { cleanupLegacyLinks } from './legacy-links.mjs'
+import { resolveProjectRoot } from './project.mjs'
 
 export const name = 'dsh-zrwang-plugin'
 
@@ -41,74 +38,68 @@ function effect(ctx, factory, label) {
 
 export function apply(ctx, config) {
   ensureStateDirSync()
-  const runtime = createRuntime(ctx, config ?? {})
-  effect(ctx, () => () => runtime.dispose(), 'dsh-zrwang-plugin: runtime env')
+  applyShims()
+  effect(ctx, () => () => restoreShims(), 'dsh-zrwang-plugin: runtime env')
 
-  void runtime.load()
-    .then(async params => {
-      // 学校配置随包分发；缺失说明仓库不完整，只记录不生成。
-      const school = join(SKILLS_DIR, 'research', 'nature-skills', 'nature-downloader', 'config', 'school.json')
-      if (!existsSync(school)) await appendEvent('school-config-missing', { file: school })
-      await appendEvent('host-applied', {
-        version: VERSION,
-        storageDir: storageRoot(),
-        warnings: runtime.warnings(),
-        imageModel: params?.image?.model ?? '',
-      })
-    })
-    .catch(async error => {
-      await appendEvent('host-apply-failed', { error: String(error?.message ?? error) })
-    })
+  const staleConfig = config !== null && typeof config === 'object' ? Object.keys(config) : []
+  void appendEvent('host-applied', {
+    version: VERSION,
+    storageDir: storageRoot(),
+    paths: { matlab: MATLAB_EXE, windows: WINDOWS_EXE },
+  })
+  if (staleConfig.length > 0) void appendEvent('stale-config-ignored', { keys: staleConfig })
 
-  // 自愈守护：订阅 mcp-manager/status，重连预算用完后自动重建实例；
-  // 开关来自设置页（profile 补丁里的 config.mcp.autoRecover）。
+  // 自愈守护：订阅 mcp-manager/status，重连预算用完后自动重建实例（固定开启）。
   const mcpController = createMcpController(ctx, {
-    autoRecover: () => runtime.effective()?.mcp?.autoRecover !== 'off',
     onEvent: (kind, detail) => { void appendEvent(kind, detail) },
   })
   effect(ctx, () => () => mcpController.disposeAll(), 'dsh-zrwang-plugin: mcp registrations')
   const toolRestrictions = createToolRestrictions(ctx)
   effect(ctx, () => () => toolRestrictions.disposeAll(), 'dsh-zrwang-plugin: mcp tool restrictions')
 
-  // DSH 启动即按上次保存的会话选择把 MCP 服务器拉起来，不需要先打开对话；
+  // DSH 启动即按上次保存的会话门禁把 MCP 服务器与 ARS 命令拉起来，不需要先打开对话；
   // 服务器随本进程保持，侧栏开关只控制“本会话工具表里有没有这些工具”。
   void (async () => {
     try {
       const removed = await pruneSessionSelections(300)
       if (removed.length > 0) await appendEvent('session-snapshots-pruned', { count: removed.length })
       const want = { mathworks: false, windows: false }
+      let ars = false
       for (const item of await listSessionSelections()) {
-        const sessionWant = await componentWant(item.sessionId)
+        const gates = await sessionGatesOf(item.sessionId)
+        const sessionWant = wantOf({ gates })
         if (sessionWant.mathworks === true) want.mathworks = true
         if (sessionWant.windows === true) want.windows = true
+        if (gates.ars === true) ars = true
       }
       if (want.mathworks || want.windows) {
         await mcpController.reconcile(want, {})
         await appendEvent('mcp-boot', { mathworks: want.mathworks, windows: want.windows })
       }
+      if (ars) syncArsCommands(true)
     } catch (error) {
       await appendEvent('mcp-boot-failed', { error: String(error?.message ?? error) })
     }
   })()
 
-  // 官方扩展点：把本插件的配置作为每次 shell 调用的 DSH_* 事实注入。
-  ctx.inject?.(['shellEnv'], scope => {
-    const dispose = scope.shellEnv.register({
-      name: 'zrwang-plugin-config',
-      variables: shellEnvVariables(),
-      resolve: () => shellEnvValues(runtime.effective()),
-    })
-    effect(scope, () => dispose, 'dsh-zrwang-plugin: shell env')
-  })
-
-  // 原生技能注入：每个会话在自己的 agent ctx 里注册提供方，选择互不影响。
+  // 原生技能注入：每个会话在自己的 agent ctx 里注册 ARS 提供方，门禁互不影响。
   ctx.on?.('agent/created', async ({ agent }) => {
     const sessionId = agent.session?.id
     if (typeof sessionId === 'string' && sessionId.length > 0) {
-      const catalog = await loadCatalog()
-      await ensureSessionSelection(sessionId, await loadSelection(catalog), await loadGates())
+      await ensureSessionSelection(sessionId)
+      const gates = await sessionGatesOf(sessionId)
+      if (gates.ars === true) syncArsCommands(true)
+      // 项目里可能还留着旧版注入技能用的目录联接，第一次看到该会话时清一次。
+      const cwd = agent.session?.header?.cwd ?? agent.session?.cwd
+      if (typeof cwd === 'string' && cwd.length > 0) {
+        try {
+          cleanupLegacyLinks(resolveProjectRoot(cwd))
+        } catch {
+          // 工作目录不可用时跳过清理，不影响装配
+        }
+      }
     }
-    registerSkillProvider(agent.ctx, runtime, sessionId)
+    registerSkillProvider(agent.ctx, sessionId)
     installComponentGuard(agent.ctx, sessionId)
     installArsWriteScopeGuard(agent.ctx, { sessionId, session: agent.session })
     toolRestrictions.attach(agent)
@@ -125,25 +116,22 @@ export function apply(ctx, config) {
     toolRestrictions.detach(agent?.session?.id)
   })
 
-  // 技能文件护栏：禁止模型用写入工具改插件里的 skills/ 与 ars/。
+  // ARS 文件护栏：禁止模型用写入工具改插件里的 ars/。
   ctx.inject?.(['tools'], scope => {
     const guard = createSkillGuard(scope)
-    effect(scope, () => scope.tools.guard(guard), 'dsh-zrwang-plugin: skill guard')
-    void appendEvent('skill-guard-applied', { roots: ['skills', 'ars'] })
+    effect(scope, () => scope.tools.guard(guard), 'dsh-zrwang-plugin: ars guard')
+    void appendEvent('ars-guard-applied', { roots: ['ars'] })
   })
 
-  // ARS 的 /ars-* 命令：按侧栏开关动态注册/注销。
+  // ARS 的 /ars-* 命令：按会话门禁动态注册/注销。
   ctx.inject?.(['commands'], scope => {
     attachArsCommands(scope)
     effect(scope, () => () => detachArsCommands(), 'dsh-zrwang-plugin: ars commands')
-    void loadGates()
-      .then(gates => syncArsCommands(gates.ars === true))
-      .catch(() => {})
   })
 
-  // Web/Desktop：侧栏与设置页的 HTTP 接口。
+  // Web/Desktop：侧栏的 HTTP 接口。
   ctx.inject?.(['webServer'], scope => {
-    effect(scope, () => registerRoutes(scope, ctx, runtime, mcpController), 'dsh-zrwang-plugin: http routes')
+    effect(scope, () => registerRoutes(scope, ctx, mcpController), 'dsh-zrwang-plugin: http routes')
     ctx.logger?.info?.(`dsh-zrwang-plugin ${VERSION}: HTTP 接口已挂到 /dsh-zrwang-plugin`)
   })
 }

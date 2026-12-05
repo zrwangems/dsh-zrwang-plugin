@@ -1,20 +1,43 @@
 /**
  * 旧版本用 <项目根>/.agents/skills 下的目录联接注入技能。
- * 现在改用 ctx.skills 提供方；第一次按项目列出技能时，顺手摘掉这些旧联接。
- * 只删除 realpath 指回插件 skills/ 或 ars/ 的链接，不碰用户自己的目录。
+ *
+ * 技能树已从插件移除；这里在每个项目第一次被本插件看到时，把仍指向插件内
+ * `ars/` 或旧 `skills/` 的联接摘掉，避免 DSH 的文件系统技能发现继续列出
+ * 已经被删掉的技能。只删除指向插件目录的链接/联接，不碰用户自己的目录。
+ *
+ * 旧联接的目标可能已经不存在（skills/ 被移除后会变成悬空链接），所以先看
+ * readlink 的原始目标，再退回 realpath。
  */
-import { existsSync, lstatSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
-import { ARS_DIR, SKILLS_DIR } from './config.mjs'
+import { existsSync, lstatSync, readdirSync, readlinkSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { ARS_DIR, PKG_DIR } from './config.mjs'
 
+const LEGACY_ROOTS = [join(PKG_DIR, 'skills'), ARS_DIR]
 const cleaned = new Set()
 
-function isPluginPath(target) {
-  for (const root of [SKILLS_DIR, ARS_DIR]) {
-    const rel = relative(resolve(root), resolve(target))
-    if (rel === '' || (!rel.startsWith('..') && !rel.startsWith('/') && !rel.startsWith('\\'))) return true
+function insideRoot(root, target) {
+  const rel = relative(resolve(root), resolve(target))
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+}
+
+function linkTarget(path) {
+  try {
+    if (lstatSync(path).isSymbolicLink()) {
+      const raw = readlinkSync(path)
+      return isAbsolute(raw) ? raw : resolve(dirname(path), raw)
+    }
+  } catch {
+    // 不是链接，继续用 realpath 判断
   }
-  return false
+  try {
+    return realpathSync.native(path)
+  } catch {
+    return undefined
+  }
+}
+
+function isPluginPath(target) {
+  return target !== undefined && LEGACY_ROOTS.some(root => insideRoot(root, target))
 }
 
 function removeLink(path) {
@@ -42,13 +65,9 @@ export function cleanupLegacyLinks(projectRoot) {
   try {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name)
-      let target
-      try {
-        target = realpathSync.native(full)
-      } catch {
-        continue
-      }
-      if (isPluginPath(target) && removeLink(full)) removed += 1
+      // 悬空联接的 dirent 可能报成普通文件/目录，按名字逐条判断。
+      if (!isPluginPath(linkTarget(full))) continue
+      if (removeLink(full)) removed += 1
     }
     for (const path of [dir, join(projectRoot, '.agents')]) {
       try {

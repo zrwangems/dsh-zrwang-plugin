@@ -10,17 +10,18 @@
 | 版本 | `3.24.4`（2026-11-19） |
 | 提交 | `00315dfea67cba974583debae32b77bdce659301` |
 | 同步时间 | 2026-11-21 |
-| 许可 | CC-BY-NC-4.0（`vendor/licenses/ars/`） |
+| 许可 | CC-BY-NC-4.0（`ars/LICENSE`、`ars/NOTICE.md`） |
 | 范围 | 5 个技能、16 个 `/ars-*` 命令、35 个模式 |
 
-同步与核对：
+同步与核对（技能树与 vendor 生成器已移除，同步是手工覆盖 + 更新 pin）：
 
 ```bash
-node scripts/vendor-skills.mjs --only=ars
-node scripts/audit-ars-alignment.mjs --upstream=<ARS 仓库检出> --strict
+# 1. 把上游 5 个技能目录与根 shared/ 覆盖到 ars/skills/、ars/commands/
+# 2. 更新 catalog/ars.json 的 upstreamVersion / upstreamSha / syncedAt
+npm run notes                                   # 重新写入 _shared/dsh-runtime.md
+npm run verify:ars                              # 离线审计：pin、目录、命令正文、脚本引用
+node scripts/audit-ars-alignment.mjs --upstream=<ARS 仓库检出> --strict   # 逐文件对照
 ```
-
-`npm run verify:ars` 跑离线审计（pin、目录、命令正文、脚本引用）。有上游检出时用 `node scripts/audit-ars-alignment.mjs --upstream=<ARS 检出> --strict` 做逐文件对照。
 
 ## 对齐结果
 
@@ -45,7 +46,7 @@ node scripts/audit-ars-alignment.mjs --upstream=<ARS 仓库检出> --strict
 4. **根文件随技能分发**：`MODE_REGISTRY.md`、`docs/ARCHITECTURE.md` 复制到每个技能的 `_shared/`；写作用域清单 `scripts/ars_phase_scope_manifest.json` 原样复制到每个技能的 `scripts/`。
 5. **脚本闭包**：扫描技能内 `.md`/`.json` 里点名的 `scripts/*.py`，只带运行时会用到的脚本及其本地 import；测试、fixture、设计文档里的脚本不随包。上游 `sr-screener/scripts/` 本身就在技能里，直接保留。
 6. **顶部运行说明**：`SKILL.md`、`agents/*.md`、`references/*.md` 顶部加两行 DSH 事实：输出简体中文；多角色流程用 DSH Agent Team 工具，不要退化成单会话扮演；派发单阶段子代理时在 prompt 首行写 `ARS-ROLE: <角色名>`，供写作用域护栏识别。
-7. **描述换短版**：DSH 技能目录只显示前 500 字，上游 2–3 KB 的 description 会把触发词挤掉，所以 frontmatter 换成 `vendor/ars/descriptions.json` 里的双语短描述；原文留档 `_shared/description-original.md`。
+7. **描述换短版**：DSH 技能目录只显示前 500 字，上游 2–3 KB 的 description 会把触发词挤掉，所以 frontmatter 用双语短描述（已落盘在 `ars/skills/*/SKILL.md`）；原文留档在各技能 `_shared/description-original.md`。上游升级时按同一口径改写。
 8. **`_shared/dsh-runtime.md`**：构建时写入的 DSH 运行说明（Python/bash 由插件注入、写作用域护栏如何生效、路径约定）。
 9. **命令重新生成**：上游 `commands/ars-*.md` 是 Claude Code 的薄包装（调用 Skill 工具、指向 `${CLAUDE_PLUGIN_ROOT}`）。插件保留它的模式说明和脚本步骤，把开头换成“加载对应技能”，清掉 Claude 占位路径，`python3` 改成 `python`，`$ARGUMENTS` 改成 `<用户输入>`，再加一条 DSH 运行说明。
 10. **工具名对齐 DSH**：`WebSearch`/`WebFetch`/`AskUserQuestion` 改成 DSH 的 `web_search`/`web_fetch`/`ask_user_question`。
@@ -85,5 +86,5 @@ node scripts/audit-ars-alignment.mjs --upstream=<ARS 仓库检出> --strict
 ## 已知差异（有意为之）
 
 - **输出语言固定简体中文**。上游默认 `zh-TW` 语言对和繁体示例，插件在技能顶部声明与命令正文里统一改成简体；`zh-tw-en` 等代码保留为上游参数名。
-- **文件落点**：上游让 Claude Code 按插件根解析资源；DSH 里资源根是技能目录，脚本用对应技能内的 `scripts/` 副本，Python/bash 由插件设置注入。
+- **文件落点**：上游让 Claude Code 按插件根解析资源；DSH 里资源根是技能目录，脚本用对应技能内的 `scripts/` 副本，Python/bash 由插件自动转发到本机解释器与 Git Bash。
 - **Agent Team 自动开启**：多角色命令执行前插件会替用户打开 DSH 的「智能体团队协作」，与 Claude Code 里直接 Task 派生的体验对齐；无法改开关时（例如子会话）才提示手动开。

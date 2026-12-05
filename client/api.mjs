@@ -3,9 +3,8 @@
  * 只请求本插件前缀，失败抛给界面显示，不吞错。
  */
 var ZR_PREFIX = '/dsh-zrwang-plugin'
-/** 普通请求 15 秒；设置页首次要等组件检测（Python、CLI、MATLAB 等），单独放宽。 */
+/** 普通请求 15 秒；MCP 启动/重启的轮询由页面自己控节奏。 */
 var ZR_TIMEOUT = 15000
-var ZR_TIMEOUT_SETTINGS = 60000
 
 function zrRequest(path, options, timeoutMs) {
   var init = { headers: { 'content-type': 'application/json' } }

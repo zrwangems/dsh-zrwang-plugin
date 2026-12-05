@@ -1,76 +1,52 @@
 /**
- * DSH 原生技能提供方：把侧栏选择结果直接注册进 ctx.skills，
- * 不再通过 <项目根>/.agents/skills 的目录联接注入。
+ * DSH 原生技能提供方：只提供 ARS 的 5 个技能。
  *
- * 每次 list({cwd}) 按当前工作区读取选择态/门禁，返回选中的技能；
- * get() 按需读取插件包内的 SKILL.md。插件包和项目目录都只读。
+ * 技能树已移除；每个会话在 `gates.ars === true` 时由本提供方列出 ARS 技能，
+ * `get()` 按需读取插件包内的 SKILL.md。插件包只读，不往项目目录写文件。
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { PKG_DIR, SKILLS_DIR } from './config.mjs'
-import { loadCatalog } from './catalog.mjs'
-import { desiredSkills, loadSelection } from './selection.mjs'
-import { loadGates } from './gates.mjs'
-import { activeModeContent, loadPresets } from './presets.mjs'
-import { resolveProjectRoot } from './project.mjs'
-import { resolveWorkspaceByPath } from './workspaces.mjs'
-import { cleanupLegacyLinks } from './legacy-links.mjs'
-import { loadArsManifest, mergeArsSkills } from './ars.mjs'
-import { blockedSkills } from './settings.mjs'
-import { readSessionSelection } from './session-selection.mjs'
+import { PKG_DIR } from './config.mjs'
+import { loadArsManifest } from './ars.mjs'
+import { sessionGatesOf } from './session-selection.mjs'
 
 export const PROVIDER_NAME = 'zrwang-plugin'
 export const PROVIDER_RANK = 300
 
 const invalidators = new Set()
 
-/** 选择态变化后让 DSH 重新发现技能目录。 */
+/** 门禁变化后让 DSH 重新发现技能目录。 */
 export function invalidateSkillProvider() {
   for (const invalidate of invalidators) invalidate()
 }
 
-function candidateOf(name, dir, description, extra = {}) {
-  const base = dir.endsWith('.md') ? dir : join(dir, 'SKILL.md')
+function candidateOf(skill) {
+  const dir = join(PKG_DIR, ...String(skill.dir).split('/').filter(Boolean))
+  const file = join(dir, 'SKILL.md')
   return {
-    name,
-    description: description || name,
+    name: skill.name,
+    description: skill.description || skill.name,
     invocation: { modelInvocable: true, userInvocable: true },
     source: 'custom',
     provider: PROVIDER_NAME,
     rank: PROVIDER_RANK,
-    path: existsSync(base) ? base : undefined,
+    path: existsSync(file) ? file : undefined,
     resourceBase: { kind: 'directory', path: dir },
-    locator: { dir, file: base },
-    ...extra,
+    locator: { dir, file },
   }
 }
 
-async function activeSelection(cwd, sessionId) {
-  const catalog = await loadCatalog()
-  const selection = await loadSelection(catalog)
-  const gates = await loadGates()
-  const projectRoot = resolveProjectRoot(cwd)
-  cleanupLegacyLinks(projectRoot)
-  const workspace = await resolveWorkspaceByPath(null, cwd, projectRoot)
-  await loadPresets(catalog, selection, gates, projectRoot)
-  const active = await activeModeContent(catalog, selection, gates, projectRoot, workspace, undefined)
-  const content = active.content
-  const snapshot = await readSessionSelection(sessionId)
-  const chosen = snapshot === undefined
-    ? (content === undefined
-      ? { selection: selection.skills, gates }
-      : { selection: content.selection ?? selection.skills, gates: content.gates ?? gates })
-    : { selection: snapshot.skills, gates: snapshot.gates }
-  const desired = desiredSkills(catalog, { ...selection, skills: chosen.selection }, chosen.gates)
-  mergeArsSkills(desired, chosen.gates.ars === true)
-  return { catalog, desired }
+/** ARS 区块是否在本会话开启。 */
+export async function arsEnabledFor(sessionId) {
+  const gates = await sessionGatesOf(sessionId)
+  return gates.ars === true
 }
 
 /**
  * @param {object} ctx
- * @param {object} runtime - createRuntime() 返回值
+ * @param {string} sessionId
  */
-export function registerSkillProvider(ctx, runtime, sessionId) {
+export function registerSkillProvider(ctx, sessionId) {
   const skills = ctx.get?.('skills')
   if (skills === undefined || typeof skills.registerProvider !== 'function') return () => {}
   let invalidate
@@ -79,27 +55,10 @@ export function registerSkillProvider(ctx, runtime, sessionId) {
     invalidators.add(invalidate)
     return {
       name: PROVIDER_NAME,
-      async list(options = {}) {
-        const cwd = typeof options.cwd === 'string' && options.cwd.length > 0 ? options.cwd : process.cwd()
-        if (!existsSync(cwd)) return []
-        const { catalog, desired } = await activeSelection(cwd, sessionId)
-        const blocked = await blockedSkills(runtime.effective(), catalog)
-        const ars = loadArsManifest()
-        const arsByName = new Map((ars?.skills ?? []).map(item => [item.name, item]))
-        const candidates = []
-        for (const name of desired.keys()) {
-          if (blocked[name] !== undefined) continue
-          const node = catalog.skills?.[name]
-          if (node !== undefined) {
-            candidates.push(candidateOf(name, join(SKILLS_DIR, ...String(node.dir).split('/')), node.zh))
-            continue
-          }
-          const arsSkill = arsByName.get(name)
-          if (arsSkill !== undefined) {
-            candidates.push(candidateOf(name, join(PKG_DIR, ...String(arsSkill.dir).split('/')), arsSkill.description ?? arsSkill.name))
-          }
-        }
-        return candidates
+      async list() {
+        if ((await arsEnabledFor(sessionId)) !== true) return []
+        const manifest = loadArsManifest()
+        return (manifest?.skills ?? []).map(candidateOf)
       },
       async get(candidate) {
         const file = candidate?.locator?.file

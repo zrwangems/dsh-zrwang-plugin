@@ -1,7 +1,7 @@
 /**
  * 运行态读写：JSON 原子写、事件日志。
  *
- * 全部落在 DSH 持久化根下的 `<DSH_HOME>/storages/dsh-zrwang-plugin/state/`，
+ * 全部落在 `<DSH_HOME>/storages/zrwang-plugin-state/`，
  * 插件升级不丢；不写 DSH profile，也不碰插件包目录。
  */
 import { appendFile, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'

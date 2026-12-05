@@ -27,16 +27,13 @@ const fail = message => problems.push(message)
 
 const readJson = file => JSON.parse(readFileSync(file, 'utf8'))
 const manifest = readJson(join(ROOT, 'catalog', 'ars.json'))
-const lock = readJson(join(ROOT, 'vendor', 'upstreams.lock.json')).repos.find(repo => repo.id === 'ars')
 
-// ---- 1 pin 与元数据 ----
-if (lock === undefined) fail('lock 里没有 ars 记录')
-else {
-  if (manifest.upstream !== lock.repo) fail(`上游仓库不一致：${manifest.upstream} vs ${lock.repo}`)
-  if (manifest.upstreamSha !== lock.sha) fail(`上游 SHA 不一致：${manifest.upstreamSha} vs ${lock.sha}`)
-  if (!/^[0-9a-f]{40}$/.test(String(lock.sha))) fail(`lock SHA 不是 40 位：${lock.sha}`)
-  if (manifest.upstreamVersion !== '3.24.4') notes.push(`上游版本：${manifest.upstreamVersion}（${manifest.upstreamSha.slice(0, 12)}）`)
-}
+// ---- 1 pin 与元数据（catalog/ars.json 是唯一来源）----
+if (typeof manifest.upstream !== 'string' || manifest.upstream.length === 0) fail('ars.json 缺 upstream')
+if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(String(manifest.upstream))) fail(`upstream 不是 owner/repo：${manifest.upstream}`)
+if (!/^[0-9a-f]{40}$/.test(String(manifest.upstreamSha))) fail(`upstreamSha 不是 40 位：${manifest.upstreamSha}`)
+if (typeof manifest.upstreamVersion !== 'string' || manifest.upstreamVersion.length === 0) fail('ars.json 缺 upstreamVersion')
+else notes.push(`上游版本：${manifest.upstreamVersion}（${String(manifest.upstreamSha).slice(0, 12)}）`)
 
 // ---- 2 五个技能目录 ----
 const skills = (manifest.skills ?? []).map(item => item.name)

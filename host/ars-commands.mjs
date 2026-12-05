@@ -10,8 +10,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PKG_DIR } from './config.mjs'
 import { loadArsManifest } from './ars.mjs'
-import { loadGates } from './gates.mjs'
-import { readSessionSelection } from './session-selection.mjs'
+import { sessionGatesOf } from './session-selection.mjs'
 
 const cache = new Map()
 let registered = 0
@@ -145,10 +144,7 @@ export async function runArsCommand(command, agent, rawInput) {
     // 命令是宿主级注册的，但“能不能用”必须看当前会话的开关；
     // 否则 A 会话开了 ARS，B 会话也能执行却没有 ARS 技能。
     const sessionId = agent?.session?.id
-    const snapshot = typeof sessionId === 'string' && sessionId.length > 0
-      ? await readSessionSelection(sessionId)
-      : undefined
-    const gates = snapshot?.gates ?? await loadGates()
+    const gates = await sessionGatesOf(sessionId)
     if (gates.ars !== true) {
       return { kind: 'error', text: '本会话没有开启「学术研究（ARS）」，先到右侧栏勾选再执行命令。' }
     }

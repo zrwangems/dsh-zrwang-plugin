@@ -5,6 +5,8 @@
  * DSH 客户端模块系统要求的是懒 CJS 信封：脚本本身只登记工厂，
  * 工厂里 `require('react')`，返回 { inject, apply }。片段共享同一个工厂作用域，
  * 因此片段里不能写 import/export。
+ *
+ * 版本号在构建时从 package.json 写入，客户端不再手写一份。
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -12,7 +14,16 @@ import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const PACKAGE_NAME = 'dsh-zrwang-plugin'
-const FRAGMENTS = ['style.mjs', 'text.mjs', 'api.mjs', 'markdown.mjs', 'tree.mjs', 'settings.mjs', 'page.mjs', 'entry.mjs']
+const FRAGMENTS = [
+  'icon.mjs',
+  'style.mjs',
+  'text.mjs',
+  'api.mjs',
+  'markdown.mjs',
+  'components.mjs',
+  'entry.mjs',
+]
+const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version
 
 const header = `/**
  * dsh-zrwang-plugin —— 浏览器半侧。
@@ -26,6 +37,7 @@ window.__ModuleLoader__.load({
     var exports = module.exports
     var React = require('react')
     var h = React.createElement
+    var ZR_VERSION = '${version}'
 `
 
 const footer = `    exports.inject = zrPlugin.inject

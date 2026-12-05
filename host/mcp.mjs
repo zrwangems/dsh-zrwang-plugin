@@ -1,15 +1,13 @@
 /**
- * MathWorks / Windows MCP 组件：把侧栏组件开关对账成 mcp-manager 的服务器注册。
+ * MathWorks / Windows MCP 组件：把侧栏开关对账成 mcp-manager 的服务器注册。
  *
- * - MathWorks 组件：工程技能组开启且确有工程技能注入时，注册 `matlab-mcp`
- *   （插件自带 exe + simulink-tools.json 扩展文件，5 个 MATLAB 工具 + 9 个 Simulink 工具）。
- * - Windows MCP 组件：手动勾选时注册 `windows-mcp`。
+ * - MathWorks 组件：手动勾选后注册 `matlab`（命令与 tools.json 路径写死在 mcp-targets.mjs）。
+ * - Windows MCP 组件：手动勾选后注册 `windows`（exe 路径写死在 mcp-targets.mjs）。
  * - 没有 mcpManager 的 profile（headless/sdk）自动降级为“不可用”，不抛错。
  *
  * 注册条目字段按 DSH 官方 @deepseek-ai/dsh-mcp-manager 的条目 schema：
  * transport / command / args / env / cwd / toolCallTimeoutMs / startupTimeoutMs /
- * closeTimeoutMs / reconnect / failOnStartupError。连接参数固定，设置页只暴露一个
- * 「断线自动恢复」开关。
+ * closeTimeoutMs / reconnect / failOnStartupError。
  *
  * 稳定性分两层，都用 DSH 官方面：
  *   - mcp-client 自己的重连退避（注册条目的 reconnect 预算）；
@@ -17,19 +15,32 @@
  *     且仍有用组件时，按退避序列调用 `mcpManager.restart()` 重建实例，连上即停。
  */
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
-import { MATHWORKS_DIR } from './config.mjs'
 import { isWindows } from './platform.mjs'
+import { MATLAB_EXE, MATLAB_EXTENSIONS, MATLAB_ROOT, WINDOWS_EXE } from './mcp-targets.mjs'
 
-export { MATHWORKS_DIR }
-export const MATLAB_MCP_EXE = join(MATHWORKS_DIR, 'matlab-mcp-server-windows-x64.exe')
-/** Simulink Agentic Toolkit 运行时目录（MATLAB 侧 addpath 的目标）。 */
-export const SIMULINK_TOOLKIT_DIR = join(MATHWORKS_DIR, 'simulink-agentic-toolkit')
-/** Simulink 工具扩展文件（--extension-file 指向它）。 */
-export const SIMULINK_TOOLS_FILE = join(SIMULINK_TOOLKIT_DIR, 'tools', 'tools.json')
+/**
+ * 两个组件注册的服务器名。
+ *
+ * 与 DSH profile 里现有的静态 MCP 行（`serverName: matlab` / `windows`）一致，
+ * 工具前缀也就是 `mcp__matlab__*` / `mcp__windows__*`。
+ */
+export const SERVER_NAMES = { mathworks: 'matlab', windows: 'windows' }
 
-/** 两个组件注册的服务器名（同时决定工具前缀 mcp__<name>__*）。 */
-export const SERVER_NAMES = { mathworks: 'matlab-mcp', windows: 'windows-mcp' }
+/**
+ * 侧栏组件 id → 服务器名。
+ * Windows 组件的门禁 id 是 `windows-mcp`，服务器名是 `windows`，两者不同；
+ * 重启/探测接口要两种写法都认。
+ */
+export function serverNameOf(component) {
+  if (component === 'mathworks') return SERVER_NAMES.mathworks
+  if (component === 'windows-mcp' || component === 'windows') return SERVER_NAMES.windows
+  return undefined
+}
+
+/** MATLAB 工具包固定布局（写死在 mcp-targets.mjs，设置页已删除）。 */
+export function matlabPaths() {
+  return { root: MATLAB_ROOT, exe: MATLAB_EXE, extensions: [...MATLAB_EXTENSIONS] }
+}
 
 /** mcp-client 的关闭预算；官方默认 5000。 */
 const CLOSE_TIMEOUT_MS = 5000
@@ -44,13 +55,24 @@ const RECOVERABLE_REASONS = new Set(['gave-up', 'reconnect-disabled'])
 export const RECONNECT_POLICY = { enabled: true, initialDelayMs: 500, maxDelayMs: 10_000, maxAttempts: 30 }
 
 /**
- * 组装 MATLAB MCP 的注册条目（stdio）。参数固定：existing 会话 + 插件自带扩展文件。
+ * 组装 MATLAB MCP 的注册条目（stdio）。
+ *
+ * 命令与参数与 DSH profile 里现有的静态 `mcp-matlab` 行（以及 Copilot 的配置）
+ * 逐字一致：auto 会话 + desktop 显示 + 两个工具扩展文件 + 关闭 telemetry。
+ * 两个扩展文件是 v1 包里的 matlab-core 与 simulink 工具清单；缺哪个就少带哪个。
  */
 export function resolveMatlabEntry() {
+  const paths = matlabPaths()
+  const args = ['--matlab-display-mode=desktop', '--matlab-session-mode=auto']
+  for (const file of paths.extensions) {
+    if (existsSync(file)) args.push('--extension-file', file)
+  }
+  args.push('--disable-telemetry')
   return {
     transport: 'stdio',
-    command: MATLAB_MCP_EXE,
-    args: ['--matlab-session-mode=existing', `--extension-file=${SIMULINK_TOOLS_FILE}`, '--disable-telemetry=true'],
+    command: paths.exe,
+    args,
+    // DSH 以子进程拉起 MCP server，Simulink 相关工具在 Windows 上依赖 WINDIR。
     env: isWindows ? { WINDIR: process.env.SystemRoot ?? 'C:\\Windows' } : {},
     cwd: '',
     toolCallTimeoutMs: 120000,
@@ -64,13 +86,11 @@ export function resolveMatlabEntry() {
   }
 }
 
-/**
- * 组装 Windows MCP 的注册条目（stdio）。参数固定：系统 PATH 里的 windows-mcp + serve。
- */
+/** 组装 Windows MCP 的注册条目（stdio）。参数与 DSH 现有 `mcp-windows` 行一致。 */
 export function resolveWindowsEntry() {
   return {
     transport: 'stdio',
-    command: 'windows-mcp',
+    command: WINDOWS_EXE,
     args: ['serve'],
     env: { ANONYMIZED_TELEMETRY: 'false', WINDOWS_MCP_SCREENSHOT_SCALE: '0.5' },
     cwd: '',
@@ -82,24 +102,26 @@ export function resolveWindowsEntry() {
   }
 }
 
-/** 组件当前希望注册的条目；未开启时返回 undefined。 */
-export function entryOf(want) {
-  if (want.mathworks === true) return { name: SERVER_NAMES.mathworks, entry: resolveMatlabEntry() }
-  if (want.windows === true) return { name: SERVER_NAMES.windows, entry: resolveWindowsEntry() }
+/** 由门禁推导两个组件的期望状态（路径固定，不再参与判断）。 */
+export function wantOf({ gates }) {
+  return {
+    mathworks: isWindows && gates?.mathworks === true,
+    windows: isWindows && gates?.['windows-mcp'] === true,
+  }
+}
+
+/** 注册前的文件检查：返回跳过原因；undefined 表示可以注册。 */
+export function fileProblemOf(key) {
+  const command = key === 'mathworks' ? MATLAB_EXE : WINDOWS_EXE
+  if (!existsSync(command)) return `缺少可执行文件：${command}（改 host/mcp-targets.mjs 里的本机落点）`
   return undefined
 }
 
 /**
  * 单例控制器：维护本插件注册的服务器集合，串行执行对账，并负责断线自愈。
  *
- * `mcp-client` 自己会在断线后按 `reconnect` 预算重连；预算用完时
- * （状态 `failed: gave-up`）由这里的守护按 `RECOVER_DELAYS_MS` 调
- * `mcpManager.restart()` 重建实例，MATLAB 重开、共享会话恢复后自动接上，
- * 不需要用户点「重启」。状态变化来自官方 `mcp-manager/status` 事件。
- *
  * @param {object} ctx - 插件上下文（用于 ctx.get('mcpManager') 与卸载清理）
  * @param {object} [options]
- * @param {() => boolean} [options.autoRecover] - 设置页开关：false 时只保留手动重启
  * @param {(kind: string, detail: object) => void} [options.onEvent] - 诊断事件出口
  * @param {{setTimeout: Function, clearTimeout: Function}} [options.timers] - 测试注入
  */
@@ -117,7 +139,7 @@ export function createMcpController(ctx, options = {}) {
   const recovery = new Map()
   /**
    * 每个会话各自想要的组件状态。组件注册是宿主全局的，取并集：
-   * 只要还有一个会话（工作区模式）需要，就保持注册，避免切会话把别人的工具注销。
+   * 只要还有一个会话需要，就保持注册，避免切会话把别人的工具注销。
    * @type {Map<string, {mathworks: boolean, windows: boolean, at: number}>}
    */
   const wants = new Map()
@@ -132,15 +154,6 @@ export function createMcpController(ctx, options = {}) {
     setTimeout: (fn, ms) => setTimeout(fn, ms),
     clearTimeout: id => clearTimeout(id),
   }
-
-  const autoRecover = () => {
-    try {
-      return typeof options.autoRecover === 'function' ? options.autoRecover() !== false : true
-    } catch {
-      return true
-    }
-  }
-
   const emit = (kind, detail) => {
     try {
       options.onEvent?.(kind, detail)
@@ -271,7 +284,7 @@ export function createMcpController(ctx, options = {}) {
   }
 
   function scheduleRecover(name) {
-    if (!autoRecover() || !disposers.has(name) || !isWanted(name)) return
+    if (!disposers.has(name) || !isWanted(name)) return
     const record = recovery.get(name) ?? { attempts: 0, count: 0 }
     if (record.timer !== undefined) return
     const delay = RECOVER_DELAYS_MS[Math.min(record.attempts, RECOVER_DELAYS_MS.length - 1)]
@@ -287,7 +300,7 @@ export function createMcpController(ctx, options = {}) {
   }
 
   async function attemptRecover(name) {
-    if (!autoRecover() || !disposers.has(name) || !isWanted(name)) return
+    if (!disposers.has(name) || !isWanted(name)) return
     const mcp = manager()
     if (mcp === undefined || mcp === null || typeof mcp.restart !== 'function') return
     const record = recovery.get(name) ?? { attempts: 0, count: 0 }
@@ -361,7 +374,7 @@ export function createMcpController(ctx, options = {}) {
       return
     }
     const targets = [
-      { key: 'mathworks', name: SERVER_NAMES.mathworks, entry: () => resolveMatlabEntry(), requires: MATLAB_MCP_EXE },
+      { key: 'mathworks', name: SERVER_NAMES.mathworks, entry: () => resolveMatlabEntry() },
       { key: 'windows', name: SERVER_NAMES.windows, entry: () => resolveWindowsEntry() },
     ]
     const wanted = unionWant()
@@ -372,9 +385,10 @@ export function createMcpController(ctx, options = {}) {
         continue
       }
       if (disposers.has(target.name)) continue
-      // 文件都不在时反复启动只会刷重连预算，直接给明确原因。
-      if (target.requires !== undefined && !existsSync(target.requires)) {
-        failures.set(target.name, `缺少可执行文件：${target.requires}`)
+      // 可执行文件不在时反复启动只会刷重连预算，直接给明确原因。
+      const problem = fileProblemOf(target.key)
+      if (problem !== undefined) {
+        failures.set(target.name, problem)
         continue
       }
       register(target.name, target.entry())
@@ -384,7 +398,7 @@ export function createMcpController(ctx, options = {}) {
   /** 自愈状态（给状态面和界面用）。 */
   const recoverViewOf = name => {
     const record = recovery.get(name)
-    const view = { enabled: autoRecover(), count: record?.count ?? 0, attempts: record?.attempts ?? 0 }
+    const view = { enabled: true, count: record?.count ?? 0, attempts: record?.attempts ?? 0 }
     if (record?.pendingAt !== undefined) {
       view.pendingAt = record.pendingAt
       view.retryInMs = Math.max(0, record.pendingAt - Date.now())
@@ -443,13 +457,14 @@ export function createMcpController(ctx, options = {}) {
         return {
           available: false,
           servers: [SERVER_NAMES.mathworks, SERVER_NAMES.windows].map(name => statusViewOf(name, { state: 'unavailable', attempt: 0 })),
+          failures: Object.fromEntries(failures),
         }
       }
       let views = []
       try {
         views = typeof mcp.list === 'function' ? mcp.list() : []
       } catch (error) {
-        return { available: true, servers: [], error: String(error?.message ?? error) }
+        return { available: true, servers: [], failures: Object.fromEntries(failures), error: String(error?.message ?? error) }
       }
       const withControl = server => (server.name === SERVER_NAMES.windows && server.state === 'connected'
         ? { ...server, control: controlOf() }
@@ -462,13 +477,20 @@ export function createMcpController(ctx, options = {}) {
           servers.push(withControl(statusViewOf(name, statuses.get(name) ?? { state: 'unknown', attempt: 0 })))
         }
       }
-      return { available: true, servers }
+      return { available: true, servers, failures: Object.fromEntries(failures) }
+    },
+    /** 注册失败原因（路径缺失等），供组件行显示。 */
+    failures() {
+      return Object.fromEntries(failures)
     },
     /** 重启一个已注册的服务器（手动重启重置重连预算和自愈计数）。 */
     async restart(serverName) {
       const mcp = manager()
       if (mcp === undefined || mcp === null) return { ok: false, detail: '当前 profile 没有 MCP 管理器（仅 Web/桌面端支持）' }
-      if (!disposers.has(serverName)) return { ok: false, detail: '该组件未开启，先勾选开启后再重启' }
+      if (!disposers.has(serverName)) {
+        const failure = failures.get(serverName)
+        return { ok: false, detail: failure ?? '该组件未启动，先在设置里填好路径并勾选开启' }
+      }
       forgetRecover(serverName)
       try {
         await mcp.restart(serverName)
@@ -480,8 +502,11 @@ export function createMcpController(ctx, options = {}) {
     /** 探测一个已注册的服务器：单独连一次、列工具、再关闭，不扰动正在运行的实例。 */
     async probe(serverName) {
       const mcp = manager()
-      if (mcp === undefined || mcp === null) return { ok: false, detail: '当前 profile 没有 MCP 管理器（仅 Web/桌面端支持）' }
-      if (!disposers.has(serverName)) return { ok: false, detail: '该组件未开启，先勾选开启后再测试连接' }
+      if (mcp === undefined || mcp === null) return { ok: false, detail: '当前 profile 没有 MCP 管理器（仅 Web/Desktop 支持）' }
+      if (!disposers.has(serverName)) {
+        const failure = failures.get(serverName)
+        return { ok: false, detail: failure ?? '该组件未启动，先在设置里填好路径并勾选开启' }
+      }
       try {
         const result = await mcp.probe(serverName)
         if (result.ok === true) {
@@ -497,18 +522,6 @@ export function createMcpController(ctx, options = {}) {
         return { ok: false, detail: `探测失败：${String(error?.message ?? error)}` }
       }
     },
-    /** 设置页切换「断线自动恢复」后调用：关掉时撤掉已排队的重建。 */
-    refreshPolicy() {
-      if (autoRecover()) {
-        // 打开时如果已经有服务器卡在 gave-up，立刻排一次恢复，不用等下一次状态变化。
-        for (const [name, status] of statuses) {
-          if (status?.state === 'failed' && RECOVERABLE_REASONS.has(status.reason)) scheduleRecover(name)
-        }
-        return
-      }
-      // 关掉时连退避一起清空；再打开时从 15s 重新开始。
-      for (const name of [...recovery.keys()]) resetRecover(name)
-    },
     /** 插件卸载时注销全部服务器并停掉自愈计时器。 */
     disposeAll() {
       for (const name of [...recovery.keys()]) forgetRecover(name)
@@ -521,17 +534,6 @@ export function createMcpController(ctx, options = {}) {
       statuses.clear()
       failures.clear()
     },
-  }
-}
-
-/**
- * 由侧栏门禁与工程注入数推导两个组件的期望状态。
- * MathWorks：工程技能组打开且确有工程技能注入；Windows MCP：手动门禁。
- */
-export function wantOf({ engineeringInjected, gates }) {
-  return {
-    mathworks: isWindows && gates?.engineering === true && Number(engineeringInjected) > 0,
-    windows: isWindows && gates?.['windows-mcp'] === true,
   }
 }
 
@@ -567,7 +569,7 @@ function retrySecondsOf(server) {
 }
 
 /** 组件行显示的启动结果文案（成功时带工具数，重连/自愈时带剩余秒数）。 */
-function statusLabelOf(server) {
+export function statusLabelOf(server) {
   const phase = phaseOf(server.state)
   const seconds = retrySecondsOf(server)
   const wait = seconds === undefined ? '' : `，约 ${seconds} 秒后重试`
@@ -594,12 +596,12 @@ function statusLabelOf(server) {
 
 /**
  * 侧栏两个组件行的视图数据。
- * @param {{engineeringInjected: number, gates: object, status: object}} input
+ * @param {{gates: object, status: object}} input
  */
-export function componentViews({ engineeringInjected, gates, status, want: wantOverride }) {
-  // 侧栏展示也用会话自己的 want（与工具掩码同源），避免一个会话的开关影响另一个会话的显示。
-  const want = wantOverride ?? wantOf({ engineeringInjected, gates })
+export function componentViews({ gates, status }) {
+  const want = wantOf({ gates })
   const servers = status?.servers ?? []
+  const failures = status?.failures ?? {}
   const viewOf = (name, enabled) => {
     const server = servers.find(item => item.name === name)
     return {
@@ -616,18 +618,20 @@ export function componentViews({ engineeringInjected, gates, status, want: wantO
       ...(server?.connectedAt === undefined ? {} : { connectedAt: server.connectedAt }),
       ...(server?.recover === undefined ? {} : { recover: server.recover }),
       ...(server?.control === undefined ? {} : { control: server.control }),
+      ...(failures[name] === undefined ? {} : { error: failures[name] }),
     }
   }
-  const componentOf = (id, label, kind, enabled, desc, hint, serverName) => {
+  const componentOf = (id, label, enabled, configured, desc, hint, serverName) => {
     const server = viewOf(serverName, enabled)
     const phase = phaseOf(server.state)
-    // 只在真的排了自动恢复时算“自愈中”；cleanup/关闭开关时不能一直挂着轮询。
+    // 只在真的排了自动恢复时算“自愈中”；cleanup 时不挂轮询。
     const recovering = phase === 'failed' && server.recover?.pendingAt !== undefined
     return {
       id,
       label,
-      kind,
+      kind: 'manual',
       enabled,
+      configured,
       desc,
       hint,
       phase,
@@ -635,8 +639,10 @@ export function componentViews({ engineeringInjected, gates, status, want: wantO
       ...(server.recover?.retryInMs === undefined ? {} : { retryInMs: server.recover.retryInMs }),
       // 本会话没开、但别的会话还在用：界面上要能看出来，别让人以为工具没了。
       globallyActive: enabled !== true && (server.state === 'connected' || server.state === 'connecting' || server.state === 'reconnecting'),
-      statusLabel: statusLabelOf(server),
+      statusLabel: configured !== true && enabled !== true ? '未安装' : statusLabelOf(server),
       stateLabel: STATE_LABELS[server.state] ?? '状态未知',
+      ...(server.toolCount === undefined ? {} : { toolCount: server.toolCount }),
+      ...(server.attempt === undefined ? {} : { attempt: server.attempt }),
       ...(server.control === undefined ? {} : { control: server.control }),
       restartable: enabled && phase !== 'unavailable' && phase !== 'idle',
       server,
@@ -644,88 +650,29 @@ export function componentViews({ engineeringInjected, gates, status, want: wantO
   }
   return {
     available: status?.available === true,
-    mathworksInjected: Number(engineeringInjected) || 0,
     components: [
       componentOf(
         'mathworks',
-        'MathWorks组件',
-        'auto',
+        'MathWorks 组件',
         want.mathworks,
-        'MATLAB MCP + Simulink 工具（14 个工具）',
-        isWindows ? '随工程技能组自动开关；需要 MATLAB 正在运行并已执行 shareMATLABSession()' : '仅 Windows 可用（MATLAB MCP 服务器是 Windows 可执行文件）',
+        existsSync(MATLAB_EXE),
+        'MATLAB MCP：auto 会话 + desktop 显示 + 两个工具扩展',
+        isWindows
+          ? `本机固定落点 ${MATLAB_EXE}；服务器按 auto 模式自动拉起 MATLAB，不需要手动共享会话`
+          : '仅 Windows 可用（MATLAB MCP 服务器是 Windows 可执行文件）',
         SERVER_NAMES.mathworks,
       ),
       componentOf(
         'windows-mcp',
-        'Windows MCP组件',
-        'manual',
+        'Windows MCP 组件',
         want.windows,
+        existsSync(WINDOWS_EXE),
         '桌面截图、快照、点击、窗口操作',
-        isWindows ? '勾选后注册 windows-mcp；会占用桌面控制权' : '仅 Windows 可用',
+        isWindows
+          ? `本机固定落点 ${WINDOWS_EXE}；勾选后会占用桌面控制权`
+          : '仅 Windows 可用',
         SERVER_NAMES.windows,
       ),
     ],
-  }
-}
-
-/**
- * MATLAB 侧初始化命令（用户需要在 MATLAB 里执行一次，之后同一会话即可连上）。
- * 插件自带完整 Simulink Agentic Toolkit，所以路径指向插件目录而不是 ~/.matlab。
- */
-export function matlabInitCommand() {
-  const dir = SIMULINK_TOOLKIT_DIR.split('\\').join('/')
-  const exe = MATLAB_MCP_EXE.split('\\').join('/')
-  return `addpath('${dir}'); satk_initialize(MCPServerPath='${exe}')`
-}
-
-/** 设置页“组件状态”检查：校验文件/命令并汇总当前连接状态。 */
-export function checkMcp(controller) {
-  const problems = []
-  const parts = []
-  const targets = [
-    { label: 'MATLAB MCP', entry: resolveMatlabEntry(), extension: true },
-    { label: 'Windows MCP', entry: resolveWindowsEntry(), extension: false },
-  ]
-  for (const target of targets) {
-    const command = target.entry.command
-    if (existsSync(command)) {
-      parts.push(`${target.label}：可执行文件存在`)
-    } else if (command.includes('\\') || command.includes('/')) {
-      problems.push(`${target.label}：可执行文件不存在（${command}）`)
-    } else {
-      parts.push(`${target.label}：命令交给 PATH 解析（${command}）`)
-    }
-    if (target.extension) {
-      const extensionFile = (target.entry.args ?? []).find(arg => String(arg).startsWith('--extension-file='))
-      const file = extensionFile === undefined ? SIMULINK_TOOLS_FILE : extensionFile.slice('--extension-file='.length)
-      if (!existsSync(file)) problems.push(`MATLAB MCP：Simulink 工具扩展文件不存在（${file}）`)
-    }
-  }
-  for (const [label, file] of [
-    ['SATK 初始化脚本', join(SIMULINK_TOOLKIT_DIR, 'satk_initialize.p')],
-    ['SATK 库清单', join(SIMULINK_TOOLKIT_DIR, 'satk-libraries.json')],
-    ['SATK 工具箱知识库', join(SIMULINK_TOOLKIT_DIR, 'toolbox-kb')],
-  ]) {
-    if (!existsSync(file)) problems.push(`${label}缺失（${file}）`)
-  }
-  parts.push('Windows MCP 由系统 PATH 里的 windows-mcp 提供')
-  const status = controller.status()
-  if (status.available !== true) {
-    parts.push('当前 profile 没有 MCP 管理器（仅 Web/桌面端支持动态注册）')
-  } else if (status.servers.length === 0) {
-    parts.push('服务器未开启（勾选对应组件后才会注册）')
-  } else {
-    for (const server of status.servers) {
-      const error = server.error ?? server.lastError
-      parts.push(`${server.name}：${statusLabelOf(server)}${error === undefined ? '' : `（${error}）`}`)
-    }
-    const autoRecover = status.servers.some(server => server.recover?.enabled === true)
-    parts.push(autoRecover ? '断线自动恢复：开启' : '断线自动恢复：关闭')
-  }
-  return {
-    ok: problems.length === 0,
-    detail: [...problems, ...parts].join(' · '),
-    matlabInit: matlabInitCommand(),
-    toolkitDir: SIMULINK_TOOLKIT_DIR,
   }
 }
