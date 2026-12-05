@@ -1,21 +1,21 @@
 # dsh-zrwang-plugin 组合包补丁层。
 #
-# 挂载两行宿主条目：
-#   1. dsh-better-sidebar —— 右侧栏（本插件「My DSH」页签挂在它上面）。
-#      它作为本包的依赖随 pnpm 装进 profile；这里带守卫地补一行，让只装本插件
-#      的用户也能得到完整右侧栏。守卫：若 profile 里已经有别的行挂了
-#      dsh-better-sidebar（例如用户单独启用该 bundle，或聚合包先挂），本行让位。
-#      反过来，本行先挂时，dsh-better-sidebar 自己的 bundle 行也会自我让位，
-#      因为它的守卫同样只看 name（不看 id）。
-#   2. 本插件自身。
+# 只挂本插件自身一行，不再替用户挂 dsh-better-sidebar。
+#
+# 为什么不再挂：本插件早期在这里再插一条 `dsh-better-sidebar`，用 `disabled` 表达式
+# 判断「profile 里是否已经有另一个 better-sidebar 行」来决定让位。0.33.0 的
+# dsh-better-sidebar 自带同样的「聚合包双挂守卫」，两条守卫互相读对方的
+# `!e.disabled`，在 desktop 这类已经启用 better-sidebar 的 profile 里会互相递归，
+# 求值直接抛 `RangeError: Maximum call stack size exceeded`，连带 typert-loader
+# 等条目激活失败（2026-12-05 实测复现）。
+#
+# 现在侧栏由用户自己决定：启用了 dsh-better-sidebar 就用它的页签，没启用时客户端
+# 自动退回 DSH 原生右侧栏页签，两种情况「My DSH」都能打开。
 #
 # 插件没有任何可配置项：两个 MCP 服务器的可执行文件与工具扩展清单写死在
 # host/mcp-targets.mjs，设置页已删除。profile 里若还残留 `config:`，插件只会在
 # 运行事件日志里记一条 `stale-config-ignored`，不影响装配。
 
 - insert:
-    - id: zrwang-better-sidebar
-      name: 'dsh-better-sidebar'
-      disabled: !!js "[...ctx.loader.entries()].some((e) => e.options?.name === 'dsh-better-sidebar' && e.options?.id !== 'zrwang-better-sidebar' && !e.disabled)"
     - id: dsh-zrwang-plugin
       name: 'dsh-zrwang-plugin'

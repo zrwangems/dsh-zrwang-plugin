@@ -79,6 +79,8 @@ const packagePatch = readFileSync(join(ROOT, 'cordis.patch.yml'), 'utf8')
 check('包补丁插入本插件行', packagePatch.includes('id: dsh-zrwang-plugin') && packagePatch.includes("name: 'dsh-zrwang-plugin'"))
 check('包补丁不带设置与密钥', !/apiKey|api_key|secret|token/i.test(packagePatch) && !packagePatch.includes('configDir'))
 check('包补丁不再提技能实体', !packagePatch.includes('skills/'))
+// 回归守卫：补丁里再插一条 dsh-better-sidebar 行会与它自带的双挂守卫互读 disabled 递归爆栈
+check('包补丁不再插入 better-sidebar', !/^\s*name:\s*['"]?dsh-better-sidebar/m.test(packagePatch))
 
 // ---- 3 ARS 实体 ----
 const arsManifest = readJson(join(ROOT, 'catalog', 'ars.json'))

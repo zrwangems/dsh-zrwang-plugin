@@ -19,7 +19,7 @@
 
 ## 安装
 
-在 DSH 的插件管理里启用本插件即可（也可以用 `dsh plugin add dsh-zrwang-plugin` 装进当前 profile）。`cordis.patch.yml` 会带一行有守卫的 `dsh-better-sidebar`，用于右侧栏页签。
+在 DSH 的插件管理里启用本插件即可（也可以用 `dsh plugin add dsh-zrwang-plugin` 装进当前 profile）。本插件**不替用户挂 `dsh-better-sidebar`**：装了它就用它的右侧栏页签，没装就自动退回 DSH 原生右侧栏页签。
 
 插件**没有设置页、没有配置项**：两个 MCP 可执行文件的落点写死在 `host/mcp-targets.mjs`，装完不需要填任何路径。换机器或换安装目录时只改这一个文件，重启 DSH 生效：
 

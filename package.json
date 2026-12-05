@@ -1,6 +1,6 @@
 {
   "name": "dsh-zrwang-plugin",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "description": "王湛然的个人 DSH 插件：按会话开关 ARS 学术研究组件、MATLAB MCP 与 Windows MCP 两个服务。",
   "main": "./host/index.mjs",
