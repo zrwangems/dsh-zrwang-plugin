@@ -1,8 +1,8 @@
 {
   "name": "dsh-zrwang-plugin",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "type": "module",
-  "description": "王湛然的个人 DSH 插件：按会话开关 ARS 学术研究组件、MATLAB MCP 与 Windows MCP 两个服务。",
+  "description": "王湛然的个人 DSH 插件：按会话开关 ARS 学术研究组件与 MATLAB MCP 服务。",
   "main": "./host/index.mjs",
   "exports": {
     ".": "./host/index.mjs",
@@ -44,7 +44,7 @@
   "dsh": {
     "manifestVersion": 1,
     "engines": {
-      "dsh": ">=0.2.2-rc.2"
+      "dsh": "^0.3.0-rc.1"
     },
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -65,9 +65,6 @@
   "homepage": "https://github.com/zrwangems/dsh-zrwang-plugin#readme",
   "bugs": {
     "url": "https://github.com/zrwangems/dsh-zrwang-plugin/issues"
-  },
-  "dependencies": {
-    "dsh-better-sidebar": "^0.33.0"
   },
   "publishConfig": {
     "access": "public"

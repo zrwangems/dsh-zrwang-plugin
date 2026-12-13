@@ -12,7 +12,7 @@
 # 现在侧栏由用户自己决定：启用了 dsh-better-sidebar 就用它的页签，没启用时客户端
 # 自动退回 DSH 原生右侧栏页签，两种情况「My DSH」都能打开。
 #
-# 插件没有任何可配置项：两个 MCP 服务器的可执行文件与工具扩展清单写死在
+# 插件没有任何可配置项：MATLAB MCP 服务器的可执行文件与工具扩展清单写死在
 # host/mcp-targets.mjs，设置页已删除。profile 里若还残留 `config:`，插件只会在
 # 运行事件日志里记一条 `stale-config-ignored`，不影响装配。
 

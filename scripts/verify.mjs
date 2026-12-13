@@ -49,8 +49,8 @@ check('不再导出 locale', pkg.exports?.['./locale/*.json'] === undefined)
 check('dsh.bundle.patch', pkg.dsh?.bundle?.patch === './cordis.patch.yml')
 check('dsh.client.platform=web', pkg.dsh?.client?.platform === 'web')
 check('dsh.client.inject 含 better-sidebar', (pkg.dsh?.client?.inject ?? []).includes('dsh-better-sidebar'))
-check('better-sidebar 依赖为 0.33.x', /^\^0\.33\./.test(pkg.dependencies?.['dsh-better-sidebar'] ?? ''), pkg.dependencies?.['dsh-better-sidebar'])
-check('dsh.engines.dsh 已声明', typeof pkg.dsh?.engines?.dsh === 'string' && pkg.dsh.engines.dsh.includes('0.2.2'))
+check('不再声明 better-sidebar 运行时依赖', pkg.dependencies?.['dsh-better-sidebar'] === undefined, pkg.dependencies?.['dsh-better-sidebar'])
+check('dsh.engines.dsh 已适配最新 rc', typeof pkg.dsh?.engines?.dsh === 'string' && pkg.dsh.engines.dsh.includes('0.3.0-rc.1'), pkg.dsh?.engines?.dsh)
 const packaged = pkg.files ?? []
 check('打包 ARS/宿主/客户端/脚本/文档', ['host', 'client', 'lib', 'ars', 'catalog', 'scripts', 'docs', 'icon.svg', 'cordis.patch.yml', 'README.md', 'SKILL-ADAPTATIONS.md'].every(item => packaged.includes(item)))
 check('不再打包 skills/mathworks/vendor/locale', ['skills', 'mathworks', 'vendor', 'locale'].every(item => !packaged.includes(item)))
@@ -71,8 +71,8 @@ const localPathHits = sourceFiles
   .filter(file => file !== TARGETS_FILE)
   .filter(file => /AgentRelated|[A-Za-z]:\\\\Users\\\\[^\\\\/'"\s]+/i.test(readFileSync(file, 'utf8')))
 check('本机落点只写在 host/mcp-targets.mjs', localPathHits.length === 0, localPathHits.map(file => file.slice(ROOT.length + 1)).join(', '))
-check('本机落点模块含两条固定路径', /AgenticToolkits/.test(readFileSync(TARGETS_FILE, 'utf8'))
-  && /windows-mcp\.exe/.test(readFileSync(TARGETS_FILE, 'utf8')))
+check('本机落点模块只剩 MATLAB 一条固定路径', /AgenticToolkits/.test(readFileSync(TARGETS_FILE, 'utf8'))
+  && !/windows-mcp\.exe|WINDOWS_EXE/.test(readFileSync(TARGETS_FILE, 'utf8')))
 
 // ---- 2 补丁（包补丁不带设置）----
 const packagePatch = readFileSync(join(ROOT, 'cordis.patch.yml'), 'utf8')
@@ -150,7 +150,8 @@ check('宿主不再 import 已删模块', !/from '\.\/(catalog|selection|presets
 check('宿主不再引用技能目录与凭据服务', !hostText.includes('SKILLS_DIR') && !hostText.includes("get('credentials')") && !hostText.includes('shellEnv'))
 check('运行期数据只写 DSH storages', hostText.includes("'storages'") && hostText.includes('zrwang-plugin-state'))
 check('插件包内不再有 cache 目录', !existsSync(join(ROOT, 'cache')))
-check('MCP 落点来自写死模块', hostText.includes('mcp-targets.mjs') && hostText.includes('MATLAB_EXE') && hostText.includes('WINDOWS_EXE'))
+check('MCP 落点来自写死模块', hostText.includes('mcp-targets.mjs') && hostText.includes('MATLAB_EXE') && !hostText.includes('WINDOWS_EXE'))
+check('Windows MCP 已从宿主删除', !/windows-mcp|ControlStatus|resolveWindowsEntry/.test(hostText))
 check('宿主不再读写插件配置', !hostText.includes('configEditor') && !hostText.includes('persistParams') && !hostText.includes('/settings'))
 check('MCP 自愈走官方状态事件与重启', hostText.includes('mcp-manager/status') && hostText.includes('mcp.restart') && hostText.includes('RECOVER_DELAYS_MS'))
 check('ARS 写作用域护栏挂在 tools/pre-execute', readFileSync(join(ROOT, 'host', 'index.mjs'), 'utf8').includes('installArsWriteScopeGuard')
@@ -209,7 +210,7 @@ check('ARS 目录没有自带配置/凭据文件', strayConfig.length === 0, str
 check('README 存在', existsSync(join(ROOT, 'README.md')))
 check('SKILL-ADAPTATIONS.md 存在', existsSync(join(ROOT, 'SKILL-ADAPTATIONS.md')))
 const readme = existsSync(join(ROOT, 'README.md')) ? readFileSync(join(ROOT, 'README.md'), 'utf8') : ''
-check('README 说明三块功能', readme.includes('ARS') && readme.includes('matlab-mcp') && readme.includes('windows-mcp'))
+check('README 说明两块功能', readme.includes('ARS') && readme.includes('matlab-mcp') && !readme.includes('windows-mcp'))
 check('README 说明 MATLAB 工具包目录与两个扩展文件', readme.includes('AgenticToolkits') && readme.includes('matlab-mcp-server.exe') && readme.includes('tools.json'))
 check('README 不再描述技能树', !readme.includes('329') && !readme.includes('三组组织成目录树'))
 const mcpDoc = existsSync(join(ROOT, 'docs', 'mcp-components.md')) ? readFileSync(join(ROOT, 'docs', 'mcp-components.md'), 'utf8') : ''

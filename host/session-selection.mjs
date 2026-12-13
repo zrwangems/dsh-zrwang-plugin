@@ -1,10 +1,11 @@
 /**
- * 按会话保存三个区块的门禁：ARS、MathWorks MCP、Windows MCP。
+ * 按会话保存两个区块的门禁：ARS、MathWorks MCP。
  *
  * 每个对话独立，切回旧对话时恢复它自己的选择；文件在
  * `<DSH_HOME>/storages/zrwang-plugin-state/`，不写项目目录。
  *
  * 版本 2 起不再保存技能选择（技能树已移除）；版本 1 的旧文件读不出来时按空处理。
+ * 0.3.0 起 Windows MCP 组件删除，旧快照里残留的该门禁由 normalizeGates 丢弃。
  */
 import { readJson, stateFile, writeJson } from './state.mjs'
 
@@ -12,16 +13,15 @@ const FILE = stateFile('session-selection.json')
 const VERSION = 2
 const LIMIT = 300
 
-/** 三个区块的固定 id。 */
-export const GATE_IDS = ['ars', 'mathworks', 'windows-mcp']
+/** 两个区块的固定 id。 */
+export const GATE_IDS = ['ars', 'mathworks']
 
 const LABELS = {
   ars: '学术研究（ARS）',
   mathworks: 'MathWorks 组件',
-  'windows-mcp': 'Windows MCP 组件',
 }
 
-/** 把任意输入归一化成三个布尔值（未列出的一律 false）。 */
+/** 把任意输入归一化成已知门禁的布尔值（未列出的一律 false）。 */
 export function normalizeGates(raw) {
   const gates = {}
   for (const id of GATE_IDS) gates[id] = raw?.[id] === true

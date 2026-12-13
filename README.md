@@ -1,31 +1,28 @@
 # dsh-zrwang-plugin（My DSH）
 
-给 DeepSeek Harness（DSH）用的个人插件。它只做三件事：
+给 DeepSeek Harness（DSH）用的个人插件。它只做两件事：
 
 1. **ARS 学术研究组件**：按会话注入 5 个论文流水线技能，注册 16 个 `/ars-*` 命令，并提供写作用域护栏；
-2. **MATLAB MCP 服务**：按 AgenticToolkits v1 的固定布局注册 `matlab`（`mcp__matlab__*`）；
-3. **Windows MCP 服务**：注册 `windows`（`mcp__windows__*`），并做桌面控制健康检查。
+2. **MATLAB MCP 服务**：按 AgenticToolkits v1 的固定布局注册 `matlab`（`mcp__matlab__*`）。
 
-插件**不随包分发技能树或 MATLAB 工具包**：技能树（`skills/`）与 Simulink Agentic Toolkit / MATLAB MCP 可执行文件（`mathworks/`）已移除，两个服务所需的可执行文件由用户自己安装；**本机落点写死在 `host/mcp-targets.mjs`**，插件没有任何配置项，也没有设置页。
+插件**不随包分发技能树或 MATLAB 工具包**：技能树（`skills/`）与 Simulink Agentic Toolkit / MATLAB MCP 可执行文件（`mathworks/`）已移除，服务所需的可执行文件由用户自己安装；**本机落点写死在 `host/mcp-targets.mjs`**，插件没有任何配置项，也没有设置页。
 
 ## 功能
 
-- **侧栏三行开关**：右侧栏「My DSH」页签里只有 ARS、MathWorks 组件、Windows MCP 组件三行，按会话独立保存；开关只决定本会话能不能看到对应技能/工具，服务器本身随 DSH 进程保持。
+- **侧栏两行开关**：右侧栏「My DSH」页签里只有 ARS、MathWorks 组件两行，按会话独立保存；开关只决定本会话能不能看到对应技能/工具，服务器本身随 DSH 进程保持。
 - **ARS 组件**：勾选后注入 5 个技能（deep-research、academic-paper、academic-paper-reviewer、academic-pipeline、sr-screener）并提供 16 个 `/ars-*` 命令；点「详情」看用法文档，点 **↗** 打开上游仓库。多角色命令会自动打开 DSH 的「智能体团队协作」。
 - **写作用域护栏**：ARS 单阶段子代理只能写自己的 `phaseN_*/**`，且不能用 bash / pwsh / terminal_send；任何角色都不能改插件内的 `ars/`。
-- **两个 MCP 服务**：注册参数与 DSH 现有的 `mcp-matlab` / `mcp-windows` 行逐字一致；断线按 30 次预算重连，预算用完后插件按 15s/30s/1m/2m/5m 退避自动重建实例，连上即停。
-- **控制健康检查**：Windows MCP 连接正常时用只读的 `ControlStatus` 探测桌面控制后端，`unavailable/timeout` 会显示在组件行上。
+- **MATLAB MCP 服务**：注册参数与 DSH 现有的 `mcp-matlab` 行逐字一致；断线按 30 次预算重连，预算用完后插件按 15s/30s/1m/2m/5m 退避自动重建实例，连上即停。
 - **会话隔离**：组件注册是宿主级，工具可见性按会话用 `ctx.tools.restrict` 收窄，并有 `tools/pre-execute` 守卫兜底。
 
 ## 安装
 
 在 DSH 的插件管理里启用本插件即可（也可以用 `dsh plugin add dsh-zrwang-plugin` 装进当前 profile）。本插件**不替用户挂 `dsh-better-sidebar`**：装了它就用它的右侧栏页签，没装就自动退回 DSH 原生右侧栏页签。
 
-插件**没有设置页、没有配置项**：两个 MCP 可执行文件的落点写死在 `host/mcp-targets.mjs`，装完不需要填任何路径。换机器或换安装目录时只改这一个文件，重启 DSH 生效：
+插件**没有设置页、没有配置项**：MCP 可执行文件的落点写死在 `host/mcp-targets.mjs`，装完不需要填任何路径。换机器或换安装目录时只改这一个文件，重启 DSH 生效：
 
 ```js
 export const MATLAB_ROOT = 'D:\\AgentRelated\\AgenticToolkits\\v1'
-export const WINDOWS_EXE = 'C:\\Users\\17745\\.local\\bin\\windows-mcp.exe'
 ```
 
 可执行文件不存在时，侧栏组件行显示「未安装」并说明缺哪个文件，不会反复启动。profile 补丁里如果还留着旧版写的 `config:`，插件只会在事件日志里记一条 `stale-config-ignored`，不影响运行。
@@ -36,9 +33,8 @@ export const WINDOWS_EXE = 'C:\\Users\\17745\\.local\\bin\\windows-mcp.exe'
 
 - **学术研究（ARS）**：勾选后本会话获得 5 个技能与 16 个命令；「详情」里是 `/ars-*` 的用法说明。
 - **MathWorks 组件**：勾选后按 `--matlab-session-mode=auto` + `--matlab-display-mode=desktop` 自动拉起 MATLAB，不需要手动执行 `shareMATLABSession()`。参数与 DSH profile 里现有的 `mcp-matlab` 行（以及 Copilot 的配置）一致。
-- **Windows MCP 组件**：勾选后本会话可用桌面截图、快照、点击、窗口操作；会占用桌面控制权，不勾选时这些工具不会出现在模型上下文里。
 
-MCP 工具是**动态生效**的：组件显示「已启动（N 个工具）」后，当前对话的下一条消息就能看到 `mcp__matlab__*` / `mcp__windows__*`，不需要新开会话。
+MCP 工具是**动态生效**的：组件显示「已启动（N 个工具）」后，当前对话的下一条消息就能看到 `mcp__matlab__*`，不需要新开会话。
 
 ## 运行期数据与转发
 
@@ -55,8 +51,7 @@ MCP 工具是**动态生效**的：组件显示「已启动（N 个工具）」�
 ## MCP 服务
 
 - **MATLAB MCP**（`serverName: matlab`）：stdio，命令 = `host/mcp-targets.mjs` 的 `MATLAB_EXE`（`<root>\bin\matlab-mcp-server.exe`）；参数 `--matlab-display-mode=desktop`、`--matlab-session-mode=auto`、两个 `--extension-file <tools.json>`、`--disable-telemetry`；env `WINDIR`；工具调用超时 120 s、启动超时 30 s、重连 30 次/10 s 封顶、启动失败不拖垮插件。与 DSH profile 里现有 `mcp-matlab` 行逐字一致。
-- **Windows MCP**（`serverName: windows`）：stdio，命令 = `host/mcp-targets.mjs` 的 `WINDOWS_EXE`；参数 `serve`；env `ANONYMIZED_TELEMETRY=false`、`WINDOWS_MCP_SCREENSHOT_SCALE=0.5`；其余与 `mcp-windows` 行一致。
-- 服务器名与 DSH 现有静态 MCP 行相同（`matlab` / `windows`）。如果某个 profile 里已经有同名静态行，装插件前先删掉，避免重复注册。
+- 服务器名与 DSH 现有静态 MCP 行相同（`matlab`）。如果某个 profile 里已经有同名静态行，装插件前先删掉，避免重复注册。
 - 详细行为与边界见 [docs/mcp-components.md](docs/mcp-components.md)。
 
 ## 开发
@@ -84,7 +79,7 @@ docs/      ARS 与 MCP 说明
 
 ## 卸载
 
-1. 在 DSH 里卸载本插件：会注销两个 MCP 服务器与全部 `/ars-*` 命令，并恢复注入前的 PATH。
+1. 在 DSH 里卸载本插件：会注销 MATLAB MCP 服务器与全部 `/ars-*` 命令，并恢复注入前的 PATH。
 2. 运行期数据在 `$DSH_HOME/storages/zrwang-plugin-state/`，需要清理时手动删除。
 3. 旧版本留下的 `$DSH_HOME/zrwang-plugin-config/`、`state/` 里的旧选择态文件不会被新版本读取，可以自行清理。
 

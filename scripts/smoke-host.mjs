@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 宿主半侧冒烟：不装 DSH，用桩上下文验证三块功能（ARS / MATLAB MCP / Windows MCP）。
+ * 宿主半侧冒烟：不装 DSH，用桩上下文验证两块功能（ARS / MATLAB MCP）。
  *
  * 覆盖：持久化路径、写死的 MCP 落点、环境转发、会话门禁、MCP 注册与自愈、
  * 工具可见性、ARS 提供方与命令门禁、ARS 文件护栏、状态原子写。
@@ -14,13 +14,18 @@ import { delimiter, join } from 'node:path'
 const WORK = mkdtempSync(join(tmpdir(), 'dsh-zrwang-smoke-'))
 process.env.DSH_HOME = join(WORK, 'home')
 process.env.ZRWANG_BASH = ''
+// 宿主机若已经装了本插件，它的 PATH/环境注入会传进子进程；冒烟必须在干净的环境上
+// 判断“注入后能恢复”，所以先把这几个受管变量清掉。
+for (const key of ['ZRWANG_SKILL_PYTHON', 'ZRWANG_GIT_BASH', 'PYTHONUTF8', 'PYTHONIOENCODING', 'ARS_VERIFICATION_CACHE_PATH']) {
+  delete process.env[key]
+}
 const STORAGE = join(WORK, 'storages', 'zrwang-plugin-state')
 
 const { setStorageRootForTests, storageRoot, stateRoot, legacyCacheRoot } = await import('../host/paths.mjs')
 setStorageRootForTests(STORAGE)
 mkdirSync(STORAGE, { recursive: true })
 
-const { MATLAB_EXE, MATLAB_EXTENSIONS, MATLAB_ROOT, WINDOWS_EXE } = await import('../host/mcp-targets.mjs')
+const { MATLAB_EXE, MATLAB_EXTENSIONS, MATLAB_ROOT } = await import('../host/mcp-targets.mjs')
 const { applyShims, restoreShims, resolvePython } = await import('../host/env.mjs')
 const { stateFile, writeJson } = await import('../host/state.mjs')
 const {
@@ -31,7 +36,7 @@ const { componentWant, installComponentGuard } = await import('../host/session-c
 const { createToolRestrictions } = await import('../host/tool-restrictions.mjs')
 const {
   createMcpController, RECOVER_DELAYS_MS, RECONNECT_POLICY, componentViews,
-  resolveMatlabEntry, resolveWindowsEntry, wantOf, fileProblemOf, matlabPaths, SERVER_NAMES, serverNameOf,
+  resolveMatlabEntry, wantOf, fileProblemOf, matlabPaths, SERVER_NAMES, serverNameOf,
 } = await import('../host/mcp.mjs')
 const { registerSkillProvider } = await import('../host/skill-provider.mjs')
 const { runArsCommand } = await import('../host/ars-commands.mjs')
@@ -66,9 +71,8 @@ check('MATLAB 两个工具扩展按固定布局拼出', MATLAB_EXTENSIONS.length
 check('matlabPaths() 只是同一份固定布局', JSON.stringify(matlabPaths()) === JSON.stringify({
   root: MATLAB_ROOT, exe: MATLAB_EXE, extensions: [...MATLAB_EXTENSIONS],
 }))
-check('Windows 落点指向 windows-mcp.exe', /windows-mcp\.exe$/.test(WINDOWS_EXE), WINDOWS_EXE)
-check('两条落点在插件里都有明确缺失提示', (existsSync(MATLAB_EXE) ? fileProblemOf('mathworks') === undefined : String(fileProblemOf('mathworks')).includes('缺少可执行文件'))
-  && (existsSync(WINDOWS_EXE) ? fileProblemOf('windows') === undefined : String(fileProblemOf('windows')).includes('缺少可执行文件')))
+check('落点在插件里有明确缺失提示', existsSync(MATLAB_EXE) ? fileProblemOf('mathworks') === undefined : String(fileProblemOf('mathworks')).includes('缺少可执行文件'))
+check('落点模块只剩 MATLAB 一条', !('WINDOWS_EXE' in await import('../host/mcp-targets.mjs')))
 
 // ---- 环境转发 ----
 {
@@ -90,34 +94,34 @@ check('两条落点在插件里都有明确缺失提示', (existsSync(MATLAB_EXE
 
 // ---- 会话门禁 ----
 {
-  check('默认门禁全关', JSON.stringify(emptyGates()) === JSON.stringify({ ars: false, mathworks: false, 'windows-mcp': false }))
-  check('门禁只认三个 id', JSON.stringify(normalizeGates({ ars: true, skills: true })) === JSON.stringify({ ars: true, mathworks: false, 'windows-mcp': false }))
+  check('默认门禁全关', JSON.stringify(emptyGates()) === JSON.stringify({ ars: false, mathworks: false }))
+  check('门禁只认两个 id', JSON.stringify(normalizeGates({ ars: true, skills: true })) === JSON.stringify({ ars: true, mathworks: false }))
+  check('旧快照的 windows-mcp 被丢弃', JSON.stringify(normalizeGates({ 'windows-mcp': true, ars: true })) === JSON.stringify({ ars: true, mathworks: false }))
   await ensureSessionSelection('session-a')
   check('首次出现的会话拿全关', (await sessionGatesOf('session-a')).ars === false)
   await saveSessionSelection('session-a', { ars: true, mathworks: true })
-  await saveSessionSelection('session-b', { 'windows-mcp': true })
+  await saveSessionSelection('session-b', { mathworks: true })
   check('会话之间互不影响', (await sessionGatesOf('session-a')).ars === true
-    && (await sessionGatesOf('session-a'))['windows-mcp'] === false
+    && (await sessionGatesOf('session-a')).mathworks === true
     && (await sessionGatesOf('session-b')).ars === false
-    && (await sessionGatesOf('session-b'))['windows-mcp'] === true)
+    && (await sessionGatesOf('session-b')).mathworks === true)
   check('快照带 updatedAt', typeof (await readSessionSelection('session-a')).updatedAt === 'string')
-  check('局部开关合并不清掉其它项', JSON.stringify(mergeGates({ ars: true, mathworks: true }, { 'windows-mcp': true }))
-    === JSON.stringify({ ars: true, mathworks: true, 'windows-mcp': true }))
+  check('局部开关合并不清掉其它项', JSON.stringify(mergeGates({ ars: true, mathworks: true }, { mathworks: false }))
+    === JSON.stringify({ ars: true, mathworks: false }))
   check('局部合并忽略未知 id 与非布尔值', JSON.stringify(mergeGates({ ars: true }, { skills: true, mathworks: 'yes' }))
-    === JSON.stringify({ ars: true, mathworks: false, 'windows-mcp': false }))
+    === JSON.stringify({ ars: true, mathworks: false }))
   await ensureSessionSelection('merge-a')
   await saveSessionSelection('merge-a', mergeGates(await sessionGatesOf('merge-a'), { ars: true }))
   await saveSessionSelection('merge-a', mergeGates(await sessionGatesOf('merge-a'), { mathworks: true }))
-  await saveSessionSelection('merge-a', mergeGates(await sessionGatesOf('merge-a'), { 'windows-mcp': true }))
-  check('三个开关可以同时选中', JSON.stringify(await sessionGatesOf('merge-a'))
-    === JSON.stringify({ ars: true, mathworks: true, 'windows-mcp': true }))
+  check('两个开关可以同时选中', JSON.stringify(await sessionGatesOf('merge-a'))
+    === JSON.stringify({ ars: true, mathworks: true }))
   await saveSessionSelection('merge-a', mergeGates(await sessionGatesOf('merge-a'), { mathworks: false }))
-  check('关掉一个不影响其它两个', JSON.stringify(await sessionGatesOf('merge-a'))
-    === JSON.stringify({ ars: true, mathworks: false, 'windows-mcp': true }))
+  check('关掉一个不影响另一个', JSON.stringify(await sessionGatesOf('merge-a'))
+    === JSON.stringify({ ars: true, mathworks: false }))
   await saveSessionSelection('merge-a', emptyGates())
   check('只要还有会话开着 ARS 就保持命令注册', (await anySessionWithArs()) === true)
   await saveSessionSelection('session-a', { ars: false })
-  await saveSessionSelection('session-b', { 'windows-mcp': true })
+  await saveSessionSelection('session-b', { mathworks: true })
   check('全部会话关掉 ARS 后才注销命令', (await anySessionWithArs()) === false)
   await saveSessionSelection('prune-a', {})
   await saveSessionSelection('prune-b', {})
@@ -128,18 +132,18 @@ check('两条落点在插件里都有明确缺失提示', (existsSync(MATLAB_EXE
 
 // ---- 工具可见性 ----
 {
-  await saveSessionSelection('tools-on', { mathworks: true, 'windows-mcp': false })
-  await saveSessionSelection('tools-off', { mathworks: false, 'windows-mcp': false })
+  await saveSessionSelection('tools-on', { mathworks: true })
+  await saveSessionSelection('tools-off', { mathworks: false })
   const windows = process.platform === 'win32'
-  check('want 只认门禁与平台', JSON.stringify(wantOf({ gates: { mathworks: true, 'windows-mcp': true } }))
-    === JSON.stringify({ mathworks: windows, windows: windows }))
+  check('want 只认门禁与平台', JSON.stringify(wantOf({ gates: { mathworks: true } }))
+    === JSON.stringify({ mathworks: windows }))
   check('want 忽略路径对象外的任何入参', JSON.stringify(wantOf({ gates: { mathworks: true }, paths: { matlabRoot: '' } }))
-    === JSON.stringify({ mathworks: windows, windows: false }))
+    === JSON.stringify({ mathworks: windows }))
 
   const calls = []
-  const definitions = [{ name: `mcp__${SERVER_NAMES.mathworks}__evaluate_matlab_code` }, { name: `mcp__${SERVER_NAMES.windows}__snapshot` }, { name: 'read' }]
+  const definitions = [{ name: `mcp__${SERVER_NAMES.mathworks}__evaluate_matlab_code` }, { name: 'read' }]
   const restrictions = createToolRestrictions({
-    get: name => (name === 'tools' ? { definitions: () => definitions } : undefined),
+    get: name => (name === 'tools' ? { getAll: () => definitions } : undefined),
     on() {},
   })
   const agent = {
@@ -148,13 +152,11 @@ check('两条落点在插件里都有明确缺失提示', (existsSync(MATLAB_EXE
   }
   restrictions.attach(agent)
   await restrictions.refresh('tools-on')
-  check('本会话启用的组件工具保留、未启用的被移除', calls[0]?.deny?.includes(`mcp__${SERVER_NAMES.windows}__snapshot`) === true
-    && calls[0]?.deny?.includes(`mcp__${SERVER_NAMES.mathworks}__evaluate_matlab_code`) !== true
-    && calls[0]?.deny?.includes('read') !== true, JSON.stringify(calls[0]))
+  check('本会话启用的组件工具保留', calls.length === 0 || calls[0]?.deny?.includes(`mcp__${SERVER_NAMES.mathworks}__evaluate_matlab_code`) !== true, JSON.stringify(calls[0]))
 
   const raceCalls = []
   const race = createToolRestrictions({
-    get: name => (name === 'tools' ? { definitions: () => definitions } : undefined),
+    get: name => (name === 'tools' ? { getAll: () => definitions } : undefined),
     on() {},
   })
   const raceAgent = { session: { id: 'tools-off' }, ctx: { get: () => ({ restrict: filter => { raceCalls.push(filter); return () => {} } }) } }
@@ -162,27 +164,26 @@ check('两条落点在插件里都有明确缺失提示', (existsSync(MATLAB_EXE
   await Promise.all([race.refresh('tools-off'), race.refresh('tools-off')])
   await race.refresh('tools-off')
   check('并发刷新只注册一次工具掩码', raceCalls.length === 1, JSON.stringify(raceCalls.map(filter => filter.deny?.length)))
-  check('两个组件都关时 MCP 工具全部移除', raceCalls[0]?.deny?.includes(`mcp__${SERVER_NAMES.mathworks}__evaluate_matlab_code`) === true
-    && raceCalls[0]?.deny?.includes(`mcp__${SERVER_NAMES.windows}__snapshot`) === true)
+  check('组件关掉时 MCP 工具全部移除', raceCalls[0]?.deny?.includes(`mcp__${SERVER_NAMES.mathworks}__evaluate_matlab_code`) === true
+    && raceCalls[0]?.deny?.includes('read') !== true)
   restrictions.disposeAll()
   race.disposeAll()
 
   const handlers = {}
   installComponentGuard({ on: (name, fn) => { handlers[name] = fn } }, 'tools-off')
-  const deny = await handlers['tools/pre-execute']({ name: `mcp__${SERVER_NAMES.windows}__snapshot` }, async () => ({ kind: 'allow' }))
+  const deny = await handlers['tools/pre-execute']({ name: `mcp__${SERVER_NAMES.mathworks}__evaluate_matlab_code` }, async () => ({ kind: 'allow' }))
   const pass = await handlers['tools/pre-execute']({ name: 'read' }, async () => ({ kind: 'allow' }))
   check('会话没启用的 MCP 工具会被拒绝', deny.kind === 'deny' && pass.kind === 'allow', JSON.stringify({ deny, pass }))
   check('componentWant 只从门禁推导', JSON.stringify(await componentWant('tools-off'))
-    === JSON.stringify({ mathworks: false, windows: false }))
+    === JSON.stringify({ mathworks: false }))
 }
 
 // ---- MCP 注册条目：与 DSH 现有静态配置一致 ----
 {
   const matlab = resolveMatlabEntry()
-  check('服务器名与 DSH 配置一致', SERVER_NAMES.mathworks === 'matlab' && SERVER_NAMES.windows === 'windows')
+  check('服务器名与 DSH 配置一致', SERVER_NAMES.mathworks === 'matlab' && Object.keys(SERVER_NAMES).length === 1)
   check('组件 id 能映射到服务器名', serverNameOf('mathworks') === 'matlab'
-    && serverNameOf('windows-mcp') === 'windows'
-    && serverNameOf('windows') === 'windows'
+    && serverNameOf('matlab') === 'matlab'
     && serverNameOf('nope') === undefined)
   check('MATLAB 条目命令与参数对齐 DSH 配置', matlab.command === MATLAB_EXE
     && JSON.stringify(matlab.args) === JSON.stringify([
@@ -194,14 +195,7 @@ check('两条落点在插件里都有明确缺失提示', (existsSync(MATLAB_EXE
   check('MATLAB 条目带 WINDIR 与重连预算', matlab.env.WINDIR !== undefined
     && JSON.stringify(matlab.reconnect) === JSON.stringify(RECONNECT_POLICY)
     && matlab.failOnStartupError === false)
-  const windows = resolveWindowsEntry()
-  check('Windows 条目与 DSH 配置一致', windows.command === WINDOWS_EXE
-    && windows.args.join(',') === 'serve'
-    && windows.env.ANONYMIZED_TELEMETRY === 'false'
-    && windows.env.WINDOWS_MCP_SCREENSHOT_SCALE === '0.5'
-    && windows.toolCallTimeoutMs === 120000)
-  check('两个条目每次生成都一致（不接受任何参数）', JSON.stringify(resolveMatlabEntry()) === JSON.stringify(resolveMatlabEntry())
-    && JSON.stringify(resolveWindowsEntry()) === JSON.stringify(resolveWindowsEntry()))
+  check('条目每次生成都一致（不接受任何参数）', JSON.stringify(resolveMatlabEntry()) === JSON.stringify(resolveMatlabEntry()))
 }
 
 // ---- MCP 控制器：注册、宿主级保持、自愈 ----
@@ -264,32 +258,28 @@ check('两条落点在插件里都有明确缺失提示', (existsSync(MATLAB_EXE
     get: name => (name === 'mcpManager' ? manager : undefined),
     on: () => () => {},
   }, { timers })
-  await bare.reconcile({ windows: true }, { sessionId: 'mcp-bare' })
-  const windowsReady = existsSync(WINDOWS_EXE)
-  check('可执行文件不存在时不注册', windowsReady || !registered.includes('windows'))
-  check('缺失原因进状态面', windowsReady || String(bare.status().failures.windows).includes('缺少可执行文件'))
+  const beforeBare = registered.length
+  await bare.reconcile({ mathworks: true }, { sessionId: 'mcp-bare' })
+  check('可执行文件不存在时不注册', existsSync(MATLAB_EXE) ? registered.length > beforeBare : registered.length === beforeBare,
+    JSON.stringify(registered))
+  check('缺失原因进状态面', existsSync(MATLAB_EXE) || String(bare.status().failures.matlab).includes('缺少可执行文件'))
   bare.disposeAll()
 }
 
 // ---- 组件视图 ----
 {
   const view = componentViews({
-    gates: { mathworks: false, windows: false },
+    gates: { mathworks: false },
     status: { available: true, servers: [] },
   })
-  const windowsConfigured = existsSync(WINDOWS_EXE)
-  check('未安装的组件显示未安装', windowsConfigured
-    || (view.components[1].configured === false && view.components[1].statusLabel === '未安装'))
+  check('组件视图只有一行 MCP 组件', view.components.length === 1 && view.components[0].id === 'mathworks')
+  check('未安装的组件显示未安装', existsSync(MATLAB_EXE)
+    || (view.components[0].configured === false && view.components[0].statusLabel === '未安装'))
   const running = componentViews({
     gates: { mathworks: true },
     status: { available: true, servers: [{ name: 'matlab', state: 'connected', toolCount: 14 }] },
   }).components[0]
   check('已启动的组件带工具数', running.phase === 'running' && running.toolCount === 14 && running.statusLabel.includes('14'))
-  const control = componentViews({
-    gates: { 'windows-mcp': true },
-    status: { available: true, servers: [{ name: 'windows', state: 'connected', toolCount: 21, control: { state: 'unavailable', error: 'CONTROL_UNAVAILABLE' } }] },
-  }).components.find(item => item.id === 'windows-mcp')
-  check('组件视图透传控制健康状态', control?.control?.state === 'unavailable' && control.control.error === 'CONTROL_UNAVAILABLE')
   check('组件行不再出现设置入口', !JSON.stringify(view).includes('设置'))
 }
 

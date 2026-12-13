@@ -2,7 +2,7 @@
  * 浏览器半侧入口：向 dsh-better-sidebar 注册「My DSH」页签。
  *
  * 页签只在打开时请求宿主接口；所有状态由宿主负责，客户端不缓存跨会话选择。
- * 只渲染三个区块：ARS、MathWorks 组件、Windows MCP 组件。
+ * 只渲染两个区块：ARS、MathWorks 组件。
  */
 var ZR_TAB_ID = 'dsh-zrwang-plugin'
 var ZR_PACKAGE = 'dsh-zrwang-plugin'
@@ -161,7 +161,7 @@ function ZrPanel(props) {
     h(ZrComponentsView, {
       data: data,
       busy: busy,
-      // 开关不跟 busy 锁：连点两个组件时不能丢第二次点击，服务端会合并并串行写入。
+      // 开关不跟 busy 锁：连点两个开关时不能丢第二次点击，服务端会合并并串行写入。
       locked: false,
       actionError: null,
       onToggleGate: toggleGate,
@@ -206,7 +206,7 @@ function registerNativeSidebar(ctx, report) {
           id: 'open',
           order: 60,
           title: function () { return 'My DSH' },
-          description: function () { return zrT('按会话开关 ARS 与两个 MCP 组件') },
+          description: function () { return zrT('按会话开关 ARS 与 MATLAB MCP 组件') },
         }],
       })
       report(true)
@@ -249,7 +249,7 @@ function apply(ctx) {
       var disposer = service.registerTab({
         id: ZR_TAB_ID,
         title: function () { return 'My DSH' },
-        description: function () { return zrT('按会话开关 ARS 与两个 MCP 组件') },
+        description: function () { return zrT('按会话开关 ARS 与 MATLAB MCP 组件') },
         icon: function (size) { return ZrIcon(size) },
         order: 40,
         single: true,

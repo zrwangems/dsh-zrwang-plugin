@@ -1,7 +1,7 @@
 /**
  * 固定路径与常量。所有路径都从包根推出来，运行期目录统一走 paths.mjs。
  *
- * 本插件只保留三块：ARS 组件、MATLAB MCP、Windows MCP。
+ * 本插件只保留两块：ARS 组件、MATLAB MCP。
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'

@@ -4,16 +4,16 @@
  * MCP 服务器由 mcpManager 注册在宿主级，工具表也是全局的。DSH 的
  * `ctx.tools.restrict({ deny })` 可以在 agent 作用域把指定全局工具从
  * 该会话的提示词、工具列表和执行里一起拿掉。这里按会话选择计算要 deny
- * 的 mcp__* 工具，工具表或选择变化时重算。
+ * 的 mcp__matlab__* 工具，工具表或选择变化时重算。
+ *
+ * DSH 0.3.0 起 `ctx.tools` 不再有 definitions()/executable()，改用
+ * getAll(scope?) 读取当前作用域能看到的工具条目。
  */
 import { SERVER_NAMES } from './mcp.mjs'
 import { componentWant } from './session-components.mjs'
 import { appendEvent } from './state.mjs'
 
-const PREFIX = {
-  [SERVER_NAMES.mathworks]: `mcp__${SERVER_NAMES.mathworks}__`,
-  [SERVER_NAMES.windows]: `mcp__${SERVER_NAMES.windows}__`,
-}
+const PREFIX = `mcp__${SERVER_NAMES.mathworks}__`
 
 let store
 
@@ -27,11 +27,11 @@ const toolsOf = ctx => {
 
 const mcpNames = ctx => {
   const tools = toolsOf(ctx)
-  if (typeof tools?.definitions !== 'function') return []
+  if (typeof tools?.getAll !== 'function') return []
   try {
-    return tools.definitions()
+    return tools.getAll()
       .map(definition => definition?.name)
-      .filter(name => typeof name === 'string' && (name.startsWith(PREFIX[SERVER_NAMES.mathworks]) || name.startsWith(PREFIX[SERVER_NAMES.windows])))
+      .filter(name => typeof name === 'string' && name.startsWith(PREFIX))
   } catch {
     return []
   }
@@ -85,17 +85,10 @@ export function createToolRestrictions(ctx) {
     if (records === undefined || records.size === 0) return
     const want = await componentWant(sessionId)
     const names = mcpNames(ctx)
-    const deny = names.filter(name => {
-      for (const [server, prefix] of Object.entries(PREFIX)) {
-        if (!name.startsWith(prefix)) continue
-        return server === SERVER_NAMES.mathworks ? want.mathworks !== true : want.windows !== true
-      }
-      return false
-    }).sort()
+    const deny = want.mathworks === true ? [] : names.slice().sort()
     // 工具表在重连/重注册的瞬间可能是空的；这时不能把 deny 当成“全开”而去清掉
     // 已有掩码，否则会把刚关掉的组件又放出来。等下一次 tools/change 再算。
-    const anyDisabled = want.mathworks !== true || want.windows !== true
-    if (names.length === 0 && anyDisabled) return
+    if (names.length === 0 && want.mathworks !== true) return
     for (const record of records.values()) syncRecord(record, sessionId, deny, want)
   }
 

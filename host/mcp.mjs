@@ -1,8 +1,7 @@
 /**
- * MathWorks / Windows MCP 组件：把侧栏开关对账成 mcp-manager 的服务器注册。
+ * MathWorks MCP 组件：把侧栏开关对账成 mcp-manager 的服务器注册。
  *
  * - MathWorks 组件：手动勾选后注册 `matlab`（命令与 tools.json 路径写死在 mcp-targets.mjs）。
- * - Windows MCP 组件：手动勾选后注册 `windows`（exe 路径写死在 mcp-targets.mjs）。
  * - 没有 mcpManager 的 profile（headless/sdk）自动降级为“不可用”，不抛错。
  *
  * 注册条目字段按 DSH 官方 @deepseek-ai/dsh-mcp-manager 的条目 schema：
@@ -16,24 +15,23 @@
  */
 import { existsSync } from 'node:fs'
 import { isWindows } from './platform.mjs'
-import { MATLAB_EXE, MATLAB_EXTENSIONS, MATLAB_ROOT, WINDOWS_EXE } from './mcp-targets.mjs'
+import { MATLAB_EXE, MATLAB_EXTENSIONS, MATLAB_ROOT } from './mcp-targets.mjs'
 
 /**
- * 两个组件注册的服务器名。
+ * 组件注册的服务器名。
  *
- * 与 DSH profile 里现有的静态 MCP 行（`serverName: matlab` / `windows`）一致，
- * 工具前缀也就是 `mcp__matlab__*` / `mcp__windows__*`。
+ * 与 DSH profile 里现有的静态 MCP 行（`serverName: matlab`）一致，
+ * 工具前缀也就是 `mcp__matlab__*`。
  */
-export const SERVER_NAMES = { mathworks: 'matlab', windows: 'windows' }
+export const SERVER_NAMES = { mathworks: 'matlab' }
 
 /**
  * 侧栏组件 id → 服务器名。
- * Windows 组件的门禁 id 是 `windows-mcp`，服务器名是 `windows`，两者不同；
- * 重启/探测接口要两种写法都认。
+ * 组件 id 是 `mathworks`，服务器名是 `matlab`；重启/探测接口两种写法都认。
  */
 export function serverNameOf(component) {
   if (component === 'mathworks') return SERVER_NAMES.mathworks
-  if (component === 'windows-mcp' || component === 'windows') return SERVER_NAMES.windows
+  if (component === SERVER_NAMES.mathworks) return SERVER_NAMES.mathworks
   return undefined
 }
 
@@ -86,34 +84,17 @@ export function resolveMatlabEntry() {
   }
 }
 
-/** 组装 Windows MCP 的注册条目（stdio）。参数与 DSH 现有 `mcp-windows` 行一致。 */
-export function resolveWindowsEntry() {
-  return {
-    transport: 'stdio',
-    command: WINDOWS_EXE,
-    args: ['serve'],
-    env: { ANONYMIZED_TELEMETRY: 'false', WINDOWS_MCP_SCREENSHOT_SCALE: '0.5' },
-    cwd: '',
-    toolCallTimeoutMs: 120000,
-    startupTimeoutMs: 30000,
-    closeTimeoutMs: CLOSE_TIMEOUT_MS,
-    reconnect: { ...RECONNECT_POLICY },
-    failOnStartupError: false,
-  }
-}
-
-/** 由门禁推导两个组件的期望状态（路径固定，不再参与判断）。 */
+/** 由门禁推导组件的期望状态（路径固定，不再参与判断）。 */
 export function wantOf({ gates }) {
   return {
     mathworks: isWindows && gates?.mathworks === true,
-    windows: isWindows && gates?.['windows-mcp'] === true,
   }
 }
 
 /** 注册前的文件检查：返回跳过原因；undefined 表示可以注册。 */
 export function fileProblemOf(key) {
-  const command = key === 'mathworks' ? MATLAB_EXE : WINDOWS_EXE
-  if (!existsSync(command)) return `缺少可执行文件：${command}（改 host/mcp-targets.mjs 里的本机落点）`
+  if (key !== 'mathworks') return undefined
+  if (!existsSync(MATLAB_EXE)) return `缺少可执行文件：${MATLAB_EXE}（改 host/mcp-targets.mjs 里的本机落点）`
   return undefined
 }
 
@@ -140,7 +121,7 @@ export function createMcpController(ctx, options = {}) {
   /**
    * 每个会话各自想要的组件状态。组件注册是宿主全局的，取并集：
    * 只要还有一个会话需要，就保持注册，避免切会话把别人的工具注销。
-   * @type {Map<string, {mathworks: boolean, windows: boolean, at: number}>}
+   * @type {Map<string, {mathworks: boolean, at: number}>}
    */
   const wants = new Map()
   const WANT_LIMIT = 50
@@ -148,7 +129,7 @@ export function createMcpController(ctx, options = {}) {
    * 宿主级保持位：组件一旦随 DSH 启动/被勾选过，就保持到进程结束。
    * 侧栏开关只决定“本会话工具表里有没有”，不再注销服务器；服务器状态由插件守护。
    */
-  const held = { mathworks: false, windows: false }
+  const held = { mathworks: false }
   let queue = Promise.resolve()
   const timers = options.timers ?? {
     setTimeout: (fn, ms) => setTimeout(fn, ms),
@@ -163,83 +144,11 @@ export function createMcpController(ctx, options = {}) {
   }
 
   const unionWant = () => {
-    const merged = { mathworks: held.mathworks, windows: held.windows }
+    const merged = { mathworks: held.mathworks }
     for (const want of wants.values()) {
       if (want.mathworks === true) merged.mathworks = true
-      if (want.windows === true) merged.windows = true
     }
     return merged
-  }
-
-  /**
-   * 控制健康检查：MCP 连接还在，但 windows-mcp 内部的桌面控制后端可能已经挂了。
-   * 用只读的 ControlStatus 探一下，把 ready / user / unavailable 显示到侧栏。
-   */
-  const CONTROL_TTL_MS = 15000
-  const controlChecks = new Map()
-  const controlToolName = `mcp__${SERVER_NAMES.windows}__ControlStatus`
-  const probeControl = async () => {
-    const tools = typeof ctx.get === 'function' ? ctx.get('tools') : undefined
-    const definition = typeof tools?.executable === 'function' ? tools.executable(controlToolName) : undefined
-    if (definition === undefined || typeof definition.execute !== 'function') {
-      return { state: 'unknown', error: '未找到 ControlStatus 工具', at: Date.now() }
-    }
-    const controller = new AbortController()
-    const timer = timers.setTimeout(() => controller.abort(), 5000)
-    try {
-      const raw = await definition.execute({}, { signal: controller.signal })
-      const structured = raw?.structuredContent
-      const text = Array.isArray(raw?.content)
-        ? raw.content.filter(item => item?.type === 'text').map(item => item.text).join('\n').trim()
-        : ''
-      let parsed = structured
-      if (parsed === undefined) {
-        try { parsed = JSON.parse(text) } catch { parsed = undefined }
-      }
-      let state = typeof parsed?.state === 'string' ? parsed.state : 'unknown'
-      if (state === 'unknown' && /CONTROL_UNAVAILABLE|state=unavailable|control (?:backend )?unavailable/i.test(text)) {
-        state = 'unavailable'
-      }
-      const view = { state, at: Date.now() }
-      if (parsed?.generation !== undefined) view.generation = parsed.generation
-      if (parsed?.wait_seconds !== undefined) view.waitSeconds = parsed.wait_seconds
-      return view
-    } catch (error) {
-      const aborted = controller.signal.aborted
-      return {
-        state: aborted ? 'timeout' : 'unavailable',
-        error: aborted ? 'ControlStatus 超时' : String(error?.message ?? error),
-        at: Date.now(),
-      }
-    } finally {
-      timers.clearTimeout(timer)
-    }
-  }
-  const controlOf = () => {
-    const cache = controlChecks.get(SERVER_NAMES.windows)
-    const now = Date.now()
-    if (cache?.value !== undefined && now - cache.at < CONTROL_TTL_MS) return cache.value
-    if (cache?.pending === undefined) {
-      const entry = cache ?? {}
-      entry.pending = probeControl()
-        .then(value => {
-          const previous = entry.value
-          entry.value = value
-          entry.at = Date.now()
-          if (previous?.state !== value.state) emit('mcp-control', { state: value.state, generation: value.generation })
-          return value
-        })
-        .catch(error => {
-          // 探测本身失败（工具表还没挂上/执行抛错）时降级为不可用，不能让健康检查拖垮 /health。
-          entry.value = { state: 'unavailable', error: String(error?.message ?? error), at: Date.now() }
-          entry.at = Date.now()
-          emit('mcp-control', { state: 'unavailable' })
-          return entry.value
-        })
-        .finally(() => { entry.pending = undefined })
-      controlChecks.set(SERVER_NAMES.windows, entry)
-    }
-    return cache?.value ?? { state: 'checking', at: now }
   }
 
   const pruneWants = () => {
@@ -256,7 +165,7 @@ export function createMcpController(ctx, options = {}) {
     }
   }
 
-  /** 服务器名 → 组件键（mathworks / windows）。 */
+  /** 服务器名 → 组件键（mathworks）。 */
   const componentKeyOf = name => Object.keys(SERVER_NAMES).find(key => SERVER_NAMES[key] === name)
   const isWanted = name => {
     const key = componentKeyOf(name)
@@ -375,7 +284,6 @@ export function createMcpController(ctx, options = {}) {
     }
     const targets = [
       { key: 'mathworks', name: SERVER_NAMES.mathworks, entry: () => resolveMatlabEntry() },
-      { key: 'windows', name: SERVER_NAMES.windows, entry: () => resolveWindowsEntry() },
     ]
     const wanted = unionWant()
     for (const target of targets) {
@@ -427,7 +335,7 @@ export function createMcpController(ctx, options = {}) {
   return {
     /**
      * 对账某个会话的组件状态（多个会话取并集）。
-     * @param {{mathworks?: boolean, windows?: boolean}} next - 该会话的目标组件状态
+     * @param {{mathworks?: boolean}} next - 该会话的目标组件状态
      * @param {{force?: boolean, sessionId?: string}} [options] - force 先注销重建；sessionId 用于按会话记状态
      */
     reconcile(next, options = {}) {
@@ -435,10 +343,8 @@ export function createMcpController(ctx, options = {}) {
       // 一旦需要过就保持到进程结束：这样“关掉本会话”只隐藏工具，不会把别的会话
       // 正在用的服务器（或 DSH 起来时已经拉起的服务器）注销掉。
       if (next?.mathworks === true) held.mathworks = true
-      if (next?.windows === true) held.windows = true
       wants.set(key, {
         mathworks: next?.mathworks === true,
-        windows: next?.windows === true,
         at: Date.now(),
       })
       pruneWants()
@@ -456,7 +362,7 @@ export function createMcpController(ctx, options = {}) {
       if (!available) {
         return {
           available: false,
-          servers: [SERVER_NAMES.mathworks, SERVER_NAMES.windows].map(name => statusViewOf(name, { state: 'unavailable', attempt: 0 })),
+          servers: [SERVER_NAMES.mathworks].map(name => statusViewOf(name, { state: 'unavailable', attempt: 0 })),
           failures: Object.fromEntries(failures),
         }
       }
@@ -466,15 +372,12 @@ export function createMcpController(ctx, options = {}) {
       } catch (error) {
         return { available: true, servers: [], failures: Object.fromEntries(failures), error: String(error?.message ?? error) }
       }
-      const withControl = server => (server.name === SERVER_NAMES.windows && server.state === 'connected'
-        ? { ...server, control: controlOf() }
-        : server)
       const servers = views
         .filter(view => componentKeyOf(view.name) !== undefined)
-        .map(view => withControl(statusViewOf(view.name, view.status ?? {})))
+        .map(view => statusViewOf(view.name, view.status ?? {}))
       for (const name of [...disposers.keys()]) {
         if (!servers.some(server => server.name === name)) {
-          servers.push(withControl(statusViewOf(name, statuses.get(name) ?? { state: 'unknown', attempt: 0 })))
+          servers.push(statusViewOf(name, statuses.get(name) ?? { state: 'unknown', attempt: 0 }))
         }
       }
       return { available: true, servers, failures: Object.fromEntries(failures) }
@@ -489,7 +392,7 @@ export function createMcpController(ctx, options = {}) {
       if (mcp === undefined || mcp === null) return { ok: false, detail: '当前 profile 没有 MCP 管理器（仅 Web/桌面端支持）' }
       if (!disposers.has(serverName)) {
         const failure = failures.get(serverName)
-        return { ok: false, detail: failure ?? '该组件未启动，先在设置里填好路径并勾选开启' }
+        return { ok: false, detail: failure ?? '该组件未启动，先勾选开启' }
       }
       forgetRecover(serverName)
       try {
@@ -505,7 +408,7 @@ export function createMcpController(ctx, options = {}) {
       if (mcp === undefined || mcp === null) return { ok: false, detail: '当前 profile 没有 MCP 管理器（仅 Web/Desktop 支持）' }
       if (!disposers.has(serverName)) {
         const failure = failures.get(serverName)
-        return { ok: false, detail: failure ?? '该组件未启动，先在设置里填好路径并勾选开启' }
+        return { ok: false, detail: failure ?? '该组件未启动，先勾选开启' }
       }
       try {
         const result = await mcp.probe(serverName)
@@ -595,7 +498,7 @@ export function statusLabelOf(server) {
 }
 
 /**
- * 侧栏两个组件行的视图数据。
+ * 侧栏组件行的视图数据。
  * @param {{gates: object, status: object}} input
  */
 export function componentViews({ gates, status }) {
@@ -617,7 +520,6 @@ export function componentViews({ gates, status }) {
       ...(server?.nextRetryAtMs === undefined ? {} : { nextRetryAtMs: server.nextRetryAtMs }),
       ...(server?.connectedAt === undefined ? {} : { connectedAt: server.connectedAt }),
       ...(server?.recover === undefined ? {} : { recover: server.recover }),
-      ...(server?.control === undefined ? {} : { control: server.control }),
       ...(failures[name] === undefined ? {} : { error: failures[name] }),
     }
   }
@@ -643,7 +545,6 @@ export function componentViews({ gates, status }) {
       stateLabel: STATE_LABELS[server.state] ?? '状态未知',
       ...(server.toolCount === undefined ? {} : { toolCount: server.toolCount }),
       ...(server.attempt === undefined ? {} : { attempt: server.attempt }),
-      ...(server.control === undefined ? {} : { control: server.control }),
       restartable: enabled && phase !== 'unavailable' && phase !== 'idle',
       server,
     }
@@ -661,17 +562,6 @@ export function componentViews({ gates, status }) {
           ? `本机固定落点 ${MATLAB_EXE}；服务器按 auto 模式自动拉起 MATLAB，不需要手动共享会话`
           : '仅 Windows 可用（MATLAB MCP 服务器是 Windows 可执行文件）',
         SERVER_NAMES.mathworks,
-      ),
-      componentOf(
-        'windows-mcp',
-        'Windows MCP 组件',
-        want.windows,
-        existsSync(WINDOWS_EXE),
-        '桌面截图、快照、点击、窗口操作',
-        isWindows
-          ? `本机固定落点 ${WINDOWS_EXE}；勾选后会占用桌面控制权`
-          : '仅 Windows 可用',
-        SERVER_NAMES.windows,
       ),
     ],
   }

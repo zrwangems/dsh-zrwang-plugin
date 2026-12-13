@@ -6,7 +6,7 @@
 
 - 当前 pin：**v3.24.4**（`00315df`），2026-11-21 同步；`catalog/ars.json` 是 pin 与清单的唯一来源。
 - 范围：5 个技能、16 个 `/ars-*` 命令、35 个模式；许可 CC-BY-NC-4.0（`ars/LICENSE`、`ars/NOTICE.md`）。
-- 技能树与 `mathworks/` 已不再随包分发，本记录只覆盖 ARS 与两个 MCP 组件。
+- 技能树与 `mathworks/` 已不再随包分发，本记录只覆盖 ARS 与 MATLAB MCP 组件。
 
 ## 一、共用的适配规则
 
@@ -30,14 +30,13 @@
 | 插件市场清单、根 `agents/` 子代理声明 | 五个技能内的 `agents/` 角色提示原样保留；多角色由 DSH Agent Team 拉起 | 角色内容不丢 |
 | `/plugin` 安装与更新 | DSH 插件安装/升级 + 手工同步 ARS | 升级后要重跑 `npm run notes` 与 `npm run verify:ars` |
 
-## 三、两个 MCP 组件
+## 三、MATLAB MCP 组件
 
-插件不随包分发 MATLAB MCP 可执行文件或 Simulink Agentic Toolkit；两个服务器的落点写死在 `host/mcp-targets.mjs`（没有设置页、没有配置项），注册参数与 DSH 现有 `mcp-matlab` / `mcp-windows` 行逐字一致：
+插件不随包分发 MATLAB MCP 可执行文件或 Simulink Agentic Toolkit；服务器落点写死在 `host/mcp-targets.mjs`（没有设置页、没有配置项），注册参数与 DSH 现有 `mcp-matlab` 行逐字一致：
 
 | 组件 | 命令来源 | 关键参数 | 说明 |
 | --- | --- | --- | --- |
 | `matlab` | `MATLAB_ROOT\bin\matlab-mcp-server.exe`（本机 `D:\AgentRelated\AgenticToolkits\v1`） | `--matlab-display-mode=desktop`、`--matlab-session-mode=auto`、两个 `--extension-file <tools.json>`、`--disable-telemetry` | auto 模式自动拉起 MATLAB，不需要 `shareMATLABSession()`；两个扩展文件缺哪个就少带哪个 |
-| `windows` | `WINDOWS_EXE`（本机 `C:\Users\17745\.local\bin\windows-mcp.exe`） | `serve`；env `ANONYMIZED_TELEMETRY=false`、`WINDOWS_MCP_SCREENSHOT_SCALE=0.5` | 勾选后占用桌面控制权；插件不捆绑、不固定版本 |
 
 断线重连与自愈的细节见 [docs/mcp-components.md](docs/mcp-components.md)。
 

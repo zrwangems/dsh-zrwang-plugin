@@ -8,12 +8,9 @@
 import { SERVER_NAMES, wantOf } from './mcp.mjs'
 import { sessionGatesOf } from './session-selection.mjs'
 
-const TOOL_PREFIX = {
-  [SERVER_NAMES.mathworks]: `mcp__${SERVER_NAMES.mathworks}__`,
-  [SERVER_NAMES.windows]: `mcp__${SERVER_NAMES.windows}__`,
-}
+const TOOL_PREFIX = `mcp__${SERVER_NAMES.mathworks}__`
 
-/** 本会话想要哪些组件（只看门禁；两个服务器的落点是写死的）。 */
+/** 本会话想要哪些组件（只看门禁；服务器落点是写死的）。 */
 export async function componentWant(sessionId) {
   const gates = await sessionGatesOf(sessionId)
   return wantOf({ gates })
@@ -27,16 +24,12 @@ export function installComponentGuard(agentCtx, sessionId) {
   if (typeof agentCtx?.on !== 'function') return
   agentCtx.on('tools/pre-execute', async (exec, next) => {
     const name = typeof exec?.name === 'string' ? exec.name : ''
-    for (const [server, prefix] of Object.entries(TOOL_PREFIX)) {
-      if (!name.startsWith(prefix)) continue
-      const want = await componentWant(sessionId)
-      const enabled = server === SERVER_NAMES.mathworks ? want.mathworks : want.windows
-      if (enabled === true) return next()
-      return {
-        kind: 'deny',
-        reason: `${server} 在本会话没有启用。到右侧栏「组件」里打开后，这个工具才可用。`,
-      }
+    if (!name.startsWith(TOOL_PREFIX)) return next()
+    const want = await componentWant(sessionId)
+    if (want.mathworks === true) return next()
+    return {
+      kind: 'deny',
+      reason: 'matlab 在本会话没有启用。到右侧栏「组件」里打开后，这个工具才可用。',
     }
-    return next()
   })
 }

@@ -1,5 +1,7 @@
 # dsh-zrwang-plugin 深度测试与设置页删除记录（2026-12-05）
 
+> 历史记录：0.3.0 起 Windows MCP 组件已删除，本文里它的落点、21 个工具、`ControlStatus` 控制健康检查等描述只对 0.2.x 有效；0.3.0 的实测见 `docs/test-report-20261213.md`。
+
 ## 一、结论
 
 - 插件三块功能（ARS 注入与命令、MATLAB MCP、Windows MCP）在 `dsh web`（web profile）上逐项实测通过；改动前后各测一轮，行为一致。
@@ -112,4 +114,3 @@ profile（仅 web，测试用）：
 - 备份：`AgentsDo/uninstall-web-20261205/`（package.json、补丁、lock、运行态数据）。
 - 实测：卸载后重启 `dsh web` 正常，`/dsh-zrwang-plugin/health` 返回 404，右侧栏没有 My DSH 入口。
 - 保留：源码仓库 `D:\Projects\dsh-zrwang-plugin`、工作区名为 `dsh-zrwang-plugin` 的会话历史（属用户数据，不是插件残留）。
-

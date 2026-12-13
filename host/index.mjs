@@ -1,16 +1,15 @@
 /**
  * dsh-zrwang-plugin 宿主半侧。
  *
- * 只装配三块：
+ * 只装配两块：
  *   1. ARS 组件：5 个技能按会话注入 + 16 个 /ars-* 命令 + 写作用域护栏；
  *   2. MATLAB MCP 服务；
- *   3. Windows MCP 服务。
  *
- * 两个 MCP 服务器的落点写死在 host/mcp-targets.mjs，插件不再接受任何配置参数
+ * MCP 服务器的落点写死在 host/mcp-targets.mjs，插件不再接受任何配置参数
  * （profile 补丁里若还留着 `config:` 只会记一条事件后被忽略）。
  * 运行期文件全部在 `$DSH_HOME/storages/zrwang-plugin-state/`，插件包内不产生 cache/。
  */
-import { MATLAB_EXE, WINDOWS_EXE } from './mcp-targets.mjs'
+import { MATLAB_EXE } from './mcp-targets.mjs'
 import { VERSION } from './config.mjs'
 import { storageRoot } from './paths.mjs'
 import { applyShims, restoreShims } from './env.mjs'
@@ -45,7 +44,7 @@ export function apply(ctx, config) {
   void appendEvent('host-applied', {
     version: VERSION,
     storageDir: storageRoot(),
-    paths: { matlab: MATLAB_EXE, windows: WINDOWS_EXE },
+    paths: { matlab: MATLAB_EXE },
   })
   if (staleConfig.length > 0) void appendEvent('stale-config-ignored', { keys: staleConfig })
 
@@ -63,18 +62,17 @@ export function apply(ctx, config) {
     try {
       const removed = await pruneSessionSelections(300)
       if (removed.length > 0) await appendEvent('session-snapshots-pruned', { count: removed.length })
-      const want = { mathworks: false, windows: false }
+      const want = { mathworks: false }
       let ars = false
       for (const item of await listSessionSelections()) {
         const gates = await sessionGatesOf(item.sessionId)
         const sessionWant = wantOf({ gates })
         if (sessionWant.mathworks === true) want.mathworks = true
-        if (sessionWant.windows === true) want.windows = true
         if (gates.ars === true) ars = true
       }
-      if (want.mathworks || want.windows) {
+      if (want.mathworks) {
         await mcpController.reconcile(want, {})
-        await appendEvent('mcp-boot', { mathworks: want.mathworks, windows: want.windows })
+        await appendEvent('mcp-boot', { mathworks: want.mathworks })
       }
       if (ars) syncArsCommands(true)
     } catch (error) {

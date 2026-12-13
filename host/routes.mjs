@@ -7,7 +7,7 @@ import { ROUTE_PREFIX, VERSION } from './config.mjs'
 import { stateRoot, storageRoot } from './paths.mjs'
 import { openPath } from './platform.mjs'
 import { componentViews, serverNameOf } from './mcp.mjs'
-import { MATLAB_EXE, WINDOWS_EXE } from './mcp-targets.mjs'
+import { MATLAB_EXE } from './mcp-targets.mjs'
 import { componentWant } from './session-components.mjs'
 import { loadArsManifest } from './ars.mjs'
 import { arsUsageDoc, arsCommandCount, syncArsCommands } from './ars-commands.mjs'
@@ -19,6 +19,8 @@ import { appendEvent, readEvents } from './state.mjs'
 const BODY_LIMIT = 1024 * 1024
 
 function refusalOf(ctx, req) {
+  // DSH 0.2.x 的 connection.requestRejection 在 0.3.0 已移除；这里用同源栅栏兜底，
+  // 只放行 loopback host 与同源请求。
   const connection = ctx.get('connection')
   if (typeof connection?.requestRejection === 'function') return connection.requestRejection(req)
   const host = req.headers.host
@@ -62,7 +64,7 @@ export function registerRoutes(scope, ctx, mcpController) {
   const webServer = scope.webServer ?? scope.get?.('webServer')
 
   /**
-   * 同一个会话的开关写入串行化：连点两个组件时，两次读-合并-写不能交错，
+   * 同一个会话的开关写入串行化：连点两个开关时，两次读-合并-写不能交错，
    * 否则后一次会用旧快照覆盖前一次。
    */
   const gateQueues = new Map()
@@ -170,7 +172,7 @@ export function registerRoutes(scope, ctx, mcpController) {
       version: VERSION,
       storageDir: storageRoot(),
       stateDir: stateRoot(),
-      paths: { matlabExe: MATLAB_EXE, windowsExe: WINDOWS_EXE },
+      paths: { matlabExe: MATLAB_EXE },
       arsCommands: arsCommandCount(),
       mcp: mcpStatusOf(),
       events: await readEvents(10),

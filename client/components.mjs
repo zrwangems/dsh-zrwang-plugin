@@ -1,7 +1,7 @@
 /**
- * 侧栏组件视图：ARS 区块 + 两个 MCP 组件。
+ * 侧栏组件视图：ARS 区块 + MATLAB MCP 组件。
  *
- * 技能树已移除；这里只渲染三行开关，以及 ARS 的用法文档与 MCP 的运行状态。
+ * 技能树已移除；这里只渲染两行开关，以及 ARS 的用法文档与 MCP 的运行状态。
  */
 
 var ZR_PHASE_CLASS = { running: ' zr-ok', starting: ' zr-warn', failed: ' zr-bad', unavailable: ' zr-blocked' }
@@ -28,21 +28,12 @@ function zrRetryText(component) {
   return zrT('约 {s} 秒后', { s: seconds })
 }
 
-/** 控制健康：MCP 连接正常但桌面控制后端可能已挂，单独显示。 */
-function zrControlBroken(control) {
-  return control !== undefined && (control.state === 'unavailable' || control.state === 'timeout' || (control.state === 'unknown' && control.error !== undefined))
-}
-
 /** 组件行状态文案：用本地模板拼，避免宿主返回的中文状态串在英文界面里露出来。 */
 function zrComponentStatus(component) {
   var phase = component.phase === undefined ? 'idle' : component.phase
   var server = component.server || {}
-  var control = component.control || {}
   if (phase === 'running') {
-    var base = component.toolCount === undefined ? zrT('已启动') : zrT('已启动（{count} 个工具）', { count: component.toolCount })
-    if (zrControlBroken(control)) return base + zrT(' · 控制不可用')
-    if (control.state === 'user') return base + zrT(' · 你正在操作')
-    return base
+    return component.toolCount === undefined ? zrT('已启动') : zrT('已启动（{count} 个工具）', { count: component.toolCount })
   }
   if (phase === 'starting') {
     if (server.state === 'reconnecting') {
@@ -144,13 +135,8 @@ function ZrComponentRow(props) {
     if (props.onToggleGate !== undefined) props.onToggleGate(component.id, !component.enabled)
   }
   var phase = component.phase || 'idle'
-  var control = component.control || {}
   var tagTitle = ''
   if (component.configured !== true) tagTitle = zrT('本机固定落点不可用：') + (component.hint || zrT('缺少可执行文件'))
-  else if (zrControlBroken(control)) tagTitle = control.error !== undefined ? control.error : zrT('windows-mcp 的桌面控制后端不可用，点「重启」重建实例')
-  else if (control.state === 'user') tagTitle = zrT('windows-mcp 检测到你最近在操作电脑，空闲约 10 秒后恢复')
-  else if (control.state === 'ai') tagTitle = zrT('windows-mcp 正由 AI 控制桌面')
-  else if (control.state === 'ready') tagTitle = zrT('桌面控制就绪，可以操作鼠标键盘和截图')
   else if (component.server && component.server.lastError) tagTitle = component.server.lastError
   else if (component.server && component.server.error) tagTitle = component.server.error
   else if (component.recover && component.recover.error) tagTitle = component.recover.error
@@ -158,18 +144,14 @@ function ZrComponentRow(props) {
   else if (phase === 'starting') tagTitle = zrT('启动完成后，MCP 工具从当前对话的下一条消息起生效，不需要新开会话')
   var tagClass = ZR_PHASE_CLASS[phase] || ''
   if (component.configured !== true) tagClass = ' zr-blocked'
-  else if (phase === 'running' && zrControlBroken(control)) tagClass = ' zr-bad'
-  else if (phase === 'running' && control.state === 'user') tagClass = ' zr-warn'
   var statusText = component.configured !== true ? zrT('未安装') : zrComponentStatus(component)
   var tag = component.enabled === true
     ? h('span', { className: 'zr-tag' + tagClass, title: tagTitle }, statusText)
     : (component.globallyActive === true
       ? h('span', {
-        className: 'zr-tag ' + (zrControlBroken(control) ? 'zr-bad' : 'zr-ok'),
-        title: zrControlBroken(control)
-          ? zrT('其它会话仍在使用，但桌面控制后端不可用；点「重启」重建实例')
-          : zrT('其它会话仍在使用，组件保持注册'),
-      }, zrControlBroken(control) ? zrT('全局已启动 · 控制不可用') : zrT('全局已启动'))
+        className: 'zr-tag zr-ok',
+        title: zrT('其它会话仍在使用，组件保持注册'),
+      }, zrT('全局已启动'))
       : h('span', { className: 'zr-tag' + tagClass, title: tagTitle }, statusText))
   var actions = []
   if (component.restartable === true && props.onMcpAction !== undefined) {
@@ -202,7 +184,7 @@ function ZrComponentRow(props) {
   )
 }
 
-/** 三个区块的容器。 */
+/** 两个区块的容器。 */
 function ZrComponentsView(props) {
   var data = props.data
   return h(React.Fragment, null,
